@@ -8,9 +8,11 @@
     "vendor": "node scripts/vendor.mjs",
     "icons": "node scripts/icons.mjs",
     "serve": "node tests/server.mjs",
-    "test": "playwright test"
+    "test": "playwright test && node --test sql-tests/*.test.mjs",
+    "test:sql": "node --test sql-tests/*.test.mjs"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.1",
     "@playwright/test": "1.65.2",
     "@supabase/supabase-js": "2.120.0"
   }

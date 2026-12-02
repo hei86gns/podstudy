@@ -36,7 +36,8 @@
 ```bash
 npm install
 npx playwright install chromium webkit
-npm test          # 自動テスト
+npm test          # 自動テスト（画面・同期 ＋ SQL）
+npm run test:sql  # schema.sql を本物の PostgreSQL（PGlite）で実行して、権限と同期の規則を確認
 npm run serve     # http://localhost:4321/ で確認（同期先は本物の Supabase。テストは模擬サーバー）
 ```
 
