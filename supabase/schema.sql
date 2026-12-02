@@ -1,0 +1,279 @@
+-- =====================================================================
+-- podstudy : Supabase のテーブル・権限・同期用の関数
+--
+-- 使い方：Supabase のダッシュボード → SQL Editor にこのファイルを全部貼って Run。
+--   * 何度実行しても壊れないように書いてある（if not exists / or replace）。
+--   * 既存のテーブル（tangocho / Workout_App の user_data など）には一切触らない。
+--
+-- 方針
+--   * 全テーブルに user_id を持たせ、RLS で「本人の行だけ」読み書きできるようにする。
+--   * updated_at … 端末で変更した時刻。衝突したら新しい方を採用（Last-Write-Wins）。
+--   * synced_at  … サーバーが受け取った時刻（トリガーで自動）。差分取得の目印に使う。
+--   * deleted_at … 削除の印（行そのものは消さない）。他端末・tangocho に「消えた」ことを伝える。
+--   * pod_episodes.transcript は NAS の文字起こし処理だけが書く。アプリの送信では上書きしない。
+-- =====================================================================
+
+-- ---------- テーブル ----------
+
+create table if not exists public.pod_episodes (
+  user_id       uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id            text not null check (id ~ '^[a-z0-9][a-z0-9-]{2,120}$'),
+  show          text,
+  title         text,
+  published     date,
+  listened      date,
+  duration_min  integer,
+  theme         text,
+  file_slug     text,
+  links         jsonb not null default '{}'::jsonb,
+  summary       jsonb not null default '{"en":[],"ja":[]}'::jsonb,
+  comprehension jsonb not null default '[]'::jsonb,
+  discussion    jsonb not null default '[]'::jsonb,
+  transcript    jsonb,                 -- NAS が入れる。[{"t":12.3,"text":"..."}] または文字列
+  transcript_updated_at timestamptz,   -- NAS が transcript を入れた時刻
+  imported_at   timestamptz,           -- 教材JSONを取り込んだ時刻（null = NAS が本文だけ先に作った行）
+  updated_at    timestamptz not null default now(),
+  synced_at     timestamptz not null default now(),
+  deleted_at    timestamptz,
+  primary key (user_id, id)
+);
+
+create table if not exists public.pod_vocab (
+  user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  episode_id  text not null,
+  vocab_id    text not null,
+  term        text not null,
+  pos         text,
+  meaning_ja  text,
+  example_en  text,
+  example_ja  text,
+  level       text,
+  sort        integer not null default 0,
+  updated_at  timestamptz not null default now(),
+  synced_at   timestamptz not null default now(),
+  deleted_at  timestamptz,
+  primary key (user_id, episode_id, vocab_id)
+);
+
+create table if not exists public.pod_progress (
+  user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  episode_id  text not null,
+  vocab_id    text not null,
+  status      text check (status in ('learned', 'review')),  -- 覚えた / 要復習 / null=印なし
+  correct     integer not null default 0,
+  wrong       integer not null default 0,
+  last_seen   timestamptz,
+  updated_at  timestamptz not null default now(),
+  synced_at   timestamptz not null default now(),
+  deleted_at  timestamptz,
+  primary key (user_id, episode_id, vocab_id)
+);
+
+create table if not exists public.pod_quiz_results (
+  user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id          text not null,
+  scope       jsonb not null default '{}'::jsonb,  -- {"type":"all|show|episode|review","value":...,"label":...}
+  score       integer not null,
+  total       integer not null,
+  taken_at    timestamptz not null,
+  updated_at  timestamptz not null default now(),
+  synced_at   timestamptz not null default now(),
+  deleted_at  timestamptz,
+  primary key (user_id, id)
+);
+
+create table if not exists public.pod_inbox (
+  user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id          text not null,
+  url         text not null,
+  show        text,
+  -- pending=未処理 / transcribed=文字起こし済み / imported=取り込み済み / needs_review=要確認
+  status      text not null default 'pending'
+              check (status in ('pending', 'transcribed', 'imported', 'needs_review')),
+  note        text,            -- 要確認の理由など
+  episode_id  text,            -- 教材のID（NAS や取り込みで決まったら入る）
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  synced_at   timestamptz not null default now(),
+  deleted_at  timestamptz,
+  primary key (user_id, id)
+);
+
+-- 差分取得（synced_at > 前回）を速くする索引
+create index if not exists pod_episodes_sync_idx     on public.pod_episodes     (user_id, synced_at);
+create index if not exists pod_vocab_sync_idx        on public.pod_vocab        (user_id, synced_at);
+create index if not exists pod_progress_sync_idx     on public.pod_progress     (user_id, synced_at);
+create index if not exists pod_quiz_results_sync_idx on public.pod_quiz_results (user_id, synced_at);
+create index if not exists pod_inbox_sync_idx        on public.pod_inbox        (user_id, synced_at);
+
+-- ---------- synced_at をサーバー側で自動で付ける ----------
+
+create or replace function public.pod_touch_synced_at()
+returns trigger language plpgsql as $$
+begin
+  new.synced_at := clock_timestamp();
+  return new;
+end $$;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['pod_episodes','pod_vocab','pod_progress','pod_quiz_results','pod_inbox'] loop
+    execute format('drop trigger if exists %I on public.%I', t || '_synced_at', t);
+    execute format('create trigger %I before insert or update on public.%I
+                    for each row execute function public.pod_touch_synced_at()', t || '_synced_at', t);
+  end loop;
+end $$;
+
+-- ---------- RLS：本人の行だけ ----------
+-- 他の人のデータは読めないし書けない（tangocho から読むときも本人の行だけ）。
+
+do $$
+declare t text;
+begin
+  foreach t in array array['pod_episodes','pod_vocab','pod_progress','pod_quiz_results','pod_inbox'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists %I on public.%I', t || '_own_rows', t);
+    execute format('create policy %I on public.%I for all to authenticated
+                    using ((select auth.uid()) = user_id)
+                    with check ((select auth.uid()) = user_id)', t || '_own_rows', t);
+    -- 未ログイン（anon）には何も許可しない
+    execute format('revoke all on public.%I from anon', t);
+    execute format('grant select, insert, update, delete on public.%I to authenticated', t);
+  end loop;
+end $$;
+
+-- ---------- 送信：pod_push ----------
+-- 端末の送信待ちキューをまとめて受け取り、updated_at が新しいときだけ反映する。
+-- security invoker なので RLS がそのまま効く（他人の行は書けない）。
+-- user_id はクライアントの値を使わず、必ずログイン中の本人にする。
+-- transcript / transcript_updated_at はここでは一切書かない（NAS の本文を守る）。
+
+create or replace function public.pod_push(p_changes jsonb)
+returns integer
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  ch  jsonb;
+  r   jsonb;
+  uid uuid := auth.uid();
+  n   integer := 0;
+begin
+  if uid is null then
+    raise exception 'not authenticated' using errcode = '28000';
+  end if;
+  if jsonb_typeof(p_changes) <> 'array' then
+    raise exception 'p_changes must be an array';
+  end if;
+
+  for ch in select * from jsonb_array_elements(p_changes) loop
+    r := ch->'row';
+    case ch->>'table'
+
+    when 'pod_episodes' then
+      insert into pod_episodes as t
+        (user_id, id, show, title, published, listened, duration_min, theme, file_slug,
+         links, summary, comprehension, discussion, imported_at, updated_at, deleted_at)
+      values
+        (uid, r->>'id', r->>'show', r->>'title', (r->>'published')::date, (r->>'listened')::date,
+         (r->>'duration_min')::integer, r->>'theme', r->>'file_slug',
+         coalesce(r->'links', '{}'::jsonb), coalesce(r->'summary', '{"en":[],"ja":[]}'::jsonb),
+         coalesce(r->'comprehension', '[]'::jsonb), coalesce(r->'discussion', '[]'::jsonb),
+         (r->>'imported_at')::timestamptz, (r->>'updated_at')::timestamptz, (r->>'deleted_at')::timestamptz)
+      on conflict (user_id, id) do update set
+        show = excluded.show, title = excluded.title, published = excluded.published,
+        listened = excluded.listened, duration_min = excluded.duration_min, theme = excluded.theme,
+        file_slug = excluded.file_slug, links = excluded.links, summary = excluded.summary,
+        comprehension = excluded.comprehension, discussion = excluded.discussion,
+        imported_at = excluded.imported_at, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
+      where t.updated_at < excluded.updated_at;
+
+    when 'pod_vocab' then
+      insert into pod_vocab as t
+        (user_id, episode_id, vocab_id, term, pos, meaning_ja, example_en, example_ja, level, sort,
+         updated_at, deleted_at)
+      values
+        (uid, r->>'episode_id', r->>'vocab_id', r->>'term', r->>'pos', r->>'meaning_ja',
+         r->>'example_en', r->>'example_ja', r->>'level', coalesce((r->>'sort')::integer, 0),
+         (r->>'updated_at')::timestamptz, (r->>'deleted_at')::timestamptz)
+      on conflict (user_id, episode_id, vocab_id) do update set
+        term = excluded.term, pos = excluded.pos, meaning_ja = excluded.meaning_ja,
+        example_en = excluded.example_en, example_ja = excluded.example_ja, level = excluded.level,
+        sort = excluded.sort, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
+      where t.updated_at < excluded.updated_at;
+
+    when 'pod_progress' then
+      insert into pod_progress as t
+        (user_id, episode_id, vocab_id, status, correct, wrong, last_seen, updated_at, deleted_at)
+      values
+        (uid, r->>'episode_id', r->>'vocab_id', r->>'status',
+         coalesce((r->>'correct')::integer, 0), coalesce((r->>'wrong')::integer, 0),
+         (r->>'last_seen')::timestamptz, (r->>'updated_at')::timestamptz, (r->>'deleted_at')::timestamptz)
+      on conflict (user_id, episode_id, vocab_id) do update set
+        status = excluded.status, correct = excluded.correct, wrong = excluded.wrong,
+        last_seen = excluded.last_seen, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
+      where t.updated_at < excluded.updated_at;
+
+    when 'pod_quiz_results' then
+      insert into pod_quiz_results as t
+        (user_id, id, scope, score, total, taken_at, updated_at, deleted_at)
+      values
+        (uid, r->>'id', coalesce(r->'scope', '{}'::jsonb), (r->>'score')::integer, (r->>'total')::integer,
+         (r->>'taken_at')::timestamptz, (r->>'updated_at')::timestamptz, (r->>'deleted_at')::timestamptz)
+      on conflict (user_id, id) do update set
+        scope = excluded.scope, score = excluded.score, total = excluded.total, taken_at = excluded.taken_at,
+        updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
+      where t.updated_at < excluded.updated_at;
+
+    when 'pod_inbox' then
+      insert into pod_inbox as t
+        (user_id, id, url, show, status, note, episode_id, created_at, updated_at, deleted_at)
+      values
+        (uid, r->>'id', r->>'url', r->>'show', coalesce(r->>'status', 'pending'), r->>'note',
+         r->>'episode_id', coalesce((r->>'created_at')::timestamptz, now()),
+         (r->>'updated_at')::timestamptz, (r->>'deleted_at')::timestamptz)
+      on conflict (user_id, id) do update set
+        url = excluded.url, show = excluded.show, status = excluded.status, note = excluded.note,
+        episode_id = excluded.episode_id, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
+      where t.updated_at < excluded.updated_at;
+
+    else
+      raise exception 'unknown table: %', ch->>'table';
+    end case;
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+
+-- ---------- 受信：pod_pull ----------
+-- p_since より後にサーバーが受け取った行（削除の印つきを含む）を返す。
+-- server_time を次回の目印にする（取りこぼし防止のため、端末側は少し前から取り直す）。
+
+create or replace function public.pod_pull(p_since timestamptz default null)
+returns jsonb
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  select jsonb_build_object(
+    'server_time', clock_timestamp(),
+    'pod_episodes',     coalesce((select jsonb_agg(to_jsonb(t) - 'user_id') from pod_episodes t
+                                   where t.user_id = auth.uid() and (p_since is null or t.synced_at > p_since)), '[]'::jsonb),
+    'pod_vocab',        coalesce((select jsonb_agg(to_jsonb(t) - 'user_id') from pod_vocab t
+                                   where t.user_id = auth.uid() and (p_since is null or t.synced_at > p_since)), '[]'::jsonb),
+    'pod_progress',     coalesce((select jsonb_agg(to_jsonb(t) - 'user_id') from pod_progress t
+                                   where t.user_id = auth.uid() and (p_since is null or t.synced_at > p_since)), '[]'::jsonb),
+    'pod_quiz_results', coalesce((select jsonb_agg(to_jsonb(t) - 'user_id') from pod_quiz_results t
+                                   where t.user_id = auth.uid() and (p_since is null or t.synced_at > p_since)), '[]'::jsonb),
+    'pod_inbox',        coalesce((select jsonb_agg(to_jsonb(t) - 'user_id') from pod_inbox t
+                                   where t.user_id = auth.uid() and (p_since is null or t.synced_at > p_since)), '[]'::jsonb)
+  )
+$$;
+
+revoke all on function public.pod_push(jsonb) from public, anon;
+revoke all on function public.pod_pull(timestamptz) from public, anon;
+grant execute on function public.pod_push(jsonb) to authenticated;
+grant execute on function public.pod_pull(timestamptz) to authenticated;

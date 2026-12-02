@@ -1,0 +1,17 @@
+{
+  "name": "podstudy",
+  "private": true,
+  "version": "1.0.0",
+  "description": "ポッドキャスト学習PWA（開発・テスト用の設定。アプリ本体はビルド不要）",
+  "type": "module",
+  "scripts": {
+    "vendor": "node scripts/vendor.mjs",
+    "icons": "node scripts/icons.mjs",
+    "serve": "node tests/server.mjs",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@supabase/supabase-js": "2.120.0"
+  }
+}
