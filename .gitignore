@@ -1,0 +1,11 @@
+# 個人用の要件書（NASの情報を含むため公開しない）
+REQUIREMENTS.md
+# 教材・本文・書き出したデータは入れない
+data/
+*.md.local
+episodes/
+# 開発用
+node_modules/
+test-results/
+playwright-report/
+.DS_Store
