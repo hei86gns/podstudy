@@ -1,0 +1,1906 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f5f4f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14161a" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="podstudy">
+<meta name="robots" content="noindex, nofollow">
+<title>podstudy</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<style>
+/* ============================================================
+   デザインの土台（色・文字・余白）
+   ============================================================ */
+:root {
+  --bg: #f5f4f0;
+  --surface: #ffffff;
+  --surface-2: #efede7;
+  --line: #e2dfd7;
+  --text: #1c1c1e;
+  --text-2: #5f5d58;
+  --text-3: #8d8a83;
+  --accent: #0f766e;
+  --accent-ink: #ffffff;
+  --accent-soft: #d8efec;
+  --mark: #fde68a;
+  --mark-ink: #4a3500;
+  --good: #15803d;
+  --good-soft: #dcfce7;
+  --bad: #b42318;
+  --bad-soft: #fde4e1;
+  --warn: #b45309;
+  --warn-soft: #fef3c7;
+  --shadow: 0 1px 2px rgba(0,0,0,.05), 0 4px 16px rgba(0,0,0,.04);
+  --radius: 14px;
+  --tabbar-h: 58px;
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14161a;
+    --surface: #1d2025;
+    --surface-2: #262a30;
+    --line: #30353c;
+    --text: #f1f1ef;
+    --text-2: #b6b4ae;
+    --text-3: #85827c;
+    --accent: #2dd4bf;
+    --accent-ink: #062b27;
+    --accent-soft: #123b37;
+    --mark: #6b5310;
+    --mark-ink: #fff3c4;
+    --good: #4ade80;
+    --good-soft: #12301d;
+    --bad: #f87171;
+    --bad-soft: #3a1714;
+    --warn: #fbbf24;
+    --warn-soft: #3a2c0b;
+    --shadow: none;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ---------- 上部バー ---------- */
+.topbar {
+  position: sticky; top: 0; z-index: 20;
+  display: flex; align-items: center; gap: 8px;
+  padding: calc(var(--safe-t) + 8px) 16px 8px;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  -webkit-backdrop-filter: saturate(1.4) blur(14px);
+  backdrop-filter: saturate(1.4) blur(14px);
+  border-bottom: 1px solid transparent;
+}
+.topbar.scrolled { border-bottom-color: var(--line); }
+.topbar h1 { flex: 1; margin: 0; font-size: 20px; font-weight: 700; letter-spacing: .01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon-btn {
+  display: inline-grid; place-items: center;
+  min-width: 40px; height: 40px; padding: 0 8px;
+  border: 0; border-radius: 12px; background: transparent; color: var(--text);
+}
+.icon-btn:hover { background: var(--surface-2); }
+.icon-btn svg { width: 22px; height: 22px; }
+.sync-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 32px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--surface);
+  font-size: 12px; color: var(--text-2); white-space: nowrap;
+}
+.sync-pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
+.sync-pill[data-state="ok"] .dot { background: var(--good); }
+.sync-pill[data-state="busy"] .dot { background: var(--accent); animation: pulse 1s infinite; }
+.sync-pill[data-state="error"] .dot, .sync-pill[data-state="blocked"] .dot { background: var(--bad); }
+.sync-pill[data-state="offline"] .dot { background: var(--warn); }
+@keyframes pulse { 50% { opacity: .3; } }
+
+/* ---------- 本体・下部タブ ---------- */
+main {
+  max-width: 760px; margin: 0 auto;
+  padding: 8px 16px calc(var(--tabbar-h) + var(--safe-b) + 96px);
+}
+.tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+  display: grid; grid-template-columns: repeat(5, 1fr);
+  height: calc(var(--tabbar-h) + var(--safe-b));
+  padding-bottom: var(--safe-b);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  -webkit-backdrop-filter: saturate(1.4) blur(14px);
+  backdrop-filter: saturate(1.4) blur(14px);
+  border-top: 1px solid var(--line);
+}
+.tabbar a {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  color: var(--text-3); text-decoration: none; font-size: 11px; font-weight: 600;
+}
+.tabbar a svg { width: 24px; height: 24px; }
+.tabbar a[aria-current="page"] { color: var(--accent); }
+.tabbar .badge {
+  position: absolute; transform: translate(14px, -10px);
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--bad); color: #fff; font-size: 11px; line-height: 18px; text-align: center;
+}
+.tabbar a > span.ic { position: relative; display: grid; place-items: center; }
+
+/* ---------- 共通パーツ ---------- */
+.card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 16px;
+}
+.stack > * + * { margin-top: 12px; }
+.row { display: flex; align-items: center; gap: 8px; }
+.row.wrap { flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+.muted { color: var(--text-2); }
+.faint { color: var(--text-3); }
+.small { font-size: 13px; }
+.tiny { font-size: 12px; }
+.nowrap { white-space: nowrap; }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.section-title { margin: 24px 4px 8px; font-size: 13px; font-weight: 700; color: var(--text-2); letter-spacing: .04em; }
+h2 { font-size: 22px; line-height: 1.35; margin: 0; }
+h3 { font-size: 17px; margin: 0; }
+.chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  background: var(--surface-2); color: var(--text-2); white-space: nowrap;
+}
+.chip.accent { background: var(--accent-soft); color: var(--accent); }
+.chip.good { background: var(--good-soft); color: var(--good); }
+.chip.bad { background: var(--bad-soft); color: var(--bad); }
+.chip.warn { background: var(--warn-soft); color: var(--warn); }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 44px; padding: 0 16px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--text);
+  font-weight: 600; font-size: 15px; text-decoration: none;
+}
+.btn:hover { background: var(--surface-2); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.primary:hover { filter: brightness(1.05); }
+.btn.danger { color: var(--bad); }
+.btn.small { min-height: 36px; padding: 0 12px; font-size: 14px; border-radius: 10px; }
+.btn.block { width: 100%; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.btn.bad-pressed[aria-pressed="true"] { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); }
+input[type="text"], input[type="url"], input[type="email"], input[type="password"], input[type="search"], select, textarea {
+  width: 100%; min-height: 44px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+  font-size: 16px; /* iPhone で拡大されないよう16px以上 */
+}
+textarea { min-height: 140px; resize: vertical; line-height: 1.5; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+label.field { display: block; }
+label.field > span { display: block; margin: 0 2px 6px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.seg {
+  display: inline-flex; padding: 3px; gap: 2px; border-radius: 12px; background: var(--surface-2);
+}
+.seg button {
+  min-height: 34px; padding: 0 14px; border: 0; border-radius: 9px; background: transparent;
+  font-size: 14px; font-weight: 600; color: var(--text-2);
+}
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.empty {
+  text-align: center; padding: 48px 16px; color: var(--text-2);
+}
+.empty .big { font-size: 40px; line-height: 1; margin-bottom: 12px; }
+.empty p { margin: 6px 0; }
+mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padding: 0 1px; }
+.notice {
+  display: flex; gap: 10px; padding: 12px 14px; border-radius: 12px;
+  background: var(--warn-soft); color: var(--text); font-size: 14px;
+}
+.notice.info { background: var(--accent-soft); }
+.notice.bad { background: var(--bad-soft); }
+.list-plain { margin: 0; padding-left: 1.2em; }
+.list-plain li + li { margin-top: 8px; }
+
+/* ---------- エピソード一覧 ---------- */
+.filters { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 8px; scrollbar-width: none; }
+.filters::-webkit-scrollbar { display: none; }
+.filters button {
+  flex: none; min-height: 34px; padding: 0 14px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--surface); font-size: 14px; font-weight: 600; color: var(--text-2);
+}
+.filters button[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--bg); }
+.ep-card { display: block; color: inherit; text-decoration: none; }
+.ep-card:hover { border-color: var(--text-3); }
+.ep-card .title { font-size: 17px; font-weight: 700; line-height: 1.4; margin: 6px 0 2px; }
+.ep-card .meta { display: flex; gap: 14px; margin-top: 10px; font-size: 13px; color: var(--text-2); }
+.ep-card .meta b { color: var(--text); font-weight: 700; }
+
+/* ---------- 学習画面 ---------- */
+.ep-head .show { font-size: 13px; font-weight: 700; color: var(--accent); }
+.player { padding: 14px 16px; }
+.player .controls { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 10px; }
+.player .play {
+  width: 56px; height: 56px; border-radius: 50%; border: 0;
+  background: var(--accent); color: var(--accent-ink); display: grid; place-items: center;
+}
+.player .play svg { width: 26px; height: 26px; }
+.player .skip { width: 48px; height: 48px; border-radius: 50%; border: 0; background: var(--surface-2); display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+.player input[type="range"] { width: 100%; accent-color: var(--accent); }
+.player .times { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.player select { width: auto; min-height: 36px; padding: 4px 8px; font-size: 14px; }
+.subtabs {
+  position: sticky; top: calc(var(--safe-t) + 56px); z-index: 10;
+  display: flex; gap: 4px; overflow-x: auto; margin: 16px -16px 12px; padding: 6px 16px;
+  background: var(--bg); scrollbar-width: none;
+}
+.subtabs::-webkit-scrollbar { display: none; }
+.subtabs button {
+  flex: none; min-height: 36px; padding: 0 14px; border-radius: 10px; border: 0;
+  background: transparent; font-size: 15px; font-weight: 700; color: var(--text-3);
+}
+.subtabs button[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); border: 1px solid var(--line); }
+.summary-list { margin: 0; padding: 0; list-style: none; counter-reset: s; }
+.summary-list li { position: relative; padding: 12px 0 12px 36px; border-bottom: 1px solid var(--line); counter-increment: s; }
+.summary-list li:last-child { border-bottom: 0; }
+.summary-list li::before {
+  content: counter(s); position: absolute; left: 0; top: 13px;
+  width: 24px; height: 24px; border-radius: 50%; background: var(--accent-soft); color: var(--accent);
+  font-size: 12px; font-weight: 800; display: grid; place-items: center;
+}
+.vocab-card .term { font-size: 20px; font-weight: 800; letter-spacing: .005em; }
+.vocab-card .meaning { font-size: 16px; margin-top: 6px; }
+.vocab-card .ex { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: 15px; }
+.vocab-card .ex .en { font-style: italic; }
+.vocab-card .ex .ja { color: var(--text-2); font-size: 14px; margin-top: 2px; }
+.vocab-card .actions { display: flex; gap: 8px; margin-top: 12px; }
+.vocab-card .actions .btn { flex: 1; }
+.transcript p { margin: 0 0 12px; }
+.transcript .seg-line { display: flex; gap: 10px; padding: 6px 0; }
+.transcript .ts {
+  flex: none; min-width: 52px; height: 26px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--surface); font-size: 12px; color: var(--accent); font-variant-numeric: tabular-nums;
+}
+.transcript .ts:disabled { color: var(--text-3); }
+.choice-list { display: grid; gap: 8px; margin-top: 12px; }
+.choice {
+  text-align: left; min-height: 48px; padding: 10px 14px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--surface); font-size: 15px; line-height: 1.45;
+}
+.choice:hover:not(:disabled) { border-color: var(--text-3); }
+.choice:disabled { cursor: default; }
+.choice.correct { border-color: var(--good); background: var(--good-soft); }
+.choice.wrong { border-color: var(--bad); background: var(--bad-soft); }
+.explain { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: 14px; }
+
+/* ---------- ミニプレーヤー ---------- */
+.mini {
+  position: fixed; left: 8px; right: 8px; z-index: 25;
+  bottom: calc(var(--tabbar-h) + var(--safe-b) + 8px);
+  max-width: 744px; margin: 0 auto;
+  display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 14px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 6px 24px rgba(0,0,0,.14);
+}
+.mini[hidden] { display: none; }
+.mini .t { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; text-decoration: none; }
+
+/* ---------- クイズ ---------- */
+.quiz-progress { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.quiz-progress > div { height: 100%; background: var(--accent); transition: width .25s; }
+.quiz-prompt { font-size: 22px; font-weight: 800; line-height: 1.4; margin: 16px 0 4px; }
+.quiz-prompt.long { font-size: 17px; font-weight: 600; }
+.score-big { font-size: 56px; font-weight: 800; line-height: 1; letter-spacing: -.02em; }
+.check-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 2px; }
+.check-row input { width: 20px; height: 20px; accent-color: var(--accent); }
+
+/* ---------- 検索 ---------- */
+.result .snip { font-size: 14px; color: var(--text-2); margin-top: 6px; }
+.result .snip .where { font-size: 11px; font-weight: 700; color: var(--text-3); margin-right: 6px; }
+
+/* ---------- モーダル・トースト ---------- */
+.modal-back {
+  position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.4);
+  display: flex; align-items: flex-end; justify-content: center;
+  animation: fade .15s ease-out;
+}
+@media (min-width: 640px) { .modal-back { align-items: center; } }
+.modal {
+  width: 100%; max-width: 560px; max-height: 92vh; overflow: auto;
+  background: var(--surface); border-radius: 20px 20px 0 0;
+  padding: 20px 18px calc(20px + var(--safe-b));
+  animation: up .2s ease-out;
+}
+@media (min-width: 640px) { .modal { border-radius: 20px; } }
+.modal h2 { font-size: 19px; margin-bottom: 12px; }
+.modal .actions { display: flex; gap: 8px; margin-top: 18px; }
+.modal .actions .btn { flex: 1; }
+@keyframes fade { from { opacity: 0; } }
+@keyframes up { from { transform: translateY(24px); opacity: .6; } }
+.toast-wrap {
+  position: fixed; left: 0; right: 0; z-index: 60; display: grid; justify-items: center; gap: 8px;
+  bottom: calc(var(--tabbar-h) + var(--safe-b) + 76px); pointer-events: none; padding: 0 16px;
+}
+.toast {
+  pointer-events: auto; display: flex; align-items: center; gap: 10px;
+  max-width: 520px; padding: 10px 14px; border-radius: 12px;
+  background: var(--text); color: var(--bg); font-size: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.2);
+  animation: up .2s ease-out;
+}
+.toast button { border: 0; background: transparent; color: inherit; font-weight: 800; text-decoration: underline; padding: 4px; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 14px; }
+.kv dt { color: var(--text-2); }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
+.preview-terms { display: flex; flex-wrap: wrap; gap: 6px; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<header class="topbar" id="topbar">
+  <button class="icon-btn" id="back-btn" hidden aria-label="一覧に戻る">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+  </button>
+  <h1 id="page-title">podstudy</h1>
+  <button class="sync-pill" id="sync-pill" data-state="none" aria-label="同期とアカウント">
+    <span class="dot"></span><span id="sync-label">未ログイン</span>
+  </button>
+  <button class="icon-btn" id="settings-btn" aria-label="設定">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+  </button>
+</header>
+
+<main id="view" tabindex="-1"></main>
+
+<div class="mini" id="mini" hidden>
+  <a class="t" id="mini-title" href="#/list"></a>
+  <button class="icon-btn" id="mini-back" aria-label="15秒戻す">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+  </button>
+  <button class="icon-btn" id="mini-play" aria-label="再生"></button>
+  <button class="icon-btn" id="mini-close" aria-label="プレーヤーを閉じる">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+  </button>
+</div>
+
+<nav class="tabbar" id="tabbar" aria-label="メイン">
+  <a href="#/list" data-tab="list"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>一覧</a>
+  <a href="#/inbox" data-tab="inbox"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg><span class="badge" id="inbox-badge" hidden></span></span>あとで箱</a>
+  <a href="#/search" data-tab="search"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></span>検索・質問</a>
+  <a href="#/quiz" data-tab="quiz"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>クイズ</a>
+  <a href="#/import" data-tab="import"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg></span>取り込み</a>
+</nav>
+
+<div class="toast-wrap" id="toasts" aria-live="polite"></div>
+<div id="modal-root"></div>
+
+<script src="vendor/supabase.js"></script>
+<script>
+'use strict';
+/* ==================================================================
+   podstudy 本体
+   方針：端末内（IndexedDB）が正。画面はメモリ上の S を描くだけ。
+         変更は「データ＋送信待ちキュー」を1回の書き込みで保存し、
+         オンライン時に Supabase と同期する。
+   ================================================================== */
+const APP_VERSION = '1.0.0';
+const CONFIG = Object.assign({
+  supabaseUrl: 'https://disfgytjjflnlowywess.supabase.co',
+  // anon キー（公開してよい種類）。データは RLS で本人の行だけに制限している
+  supabaseKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRpc2ZneXRqamZsbmxvd3l3ZXNzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIwMzIwNTUsImV4cCI6MjA5NzYwODA1NX0.E87A1J1BtMK9FHzYTjTZhy2QgjXW8WzzTMp1yNP0g1w',
+  claudeUrl: 'https://claude.ai/new',
+  syncTimeoutMs: 20000,
+}, window.PODSTUDY_CONFIG || {});
+
+const TABLES = {
+  pod_episodes:     { store: 'episodes', key: r => r.id },
+  pod_vocab:        { store: 'vocab',    key: r => r.episode_id + '|' + r.vocab_id },
+  pod_progress:     { store: 'progress', key: r => r.episode_id + '|' + r.vocab_id },
+  pod_quiz_results: { store: 'quiz',     key: r => r.id },
+  pod_inbox:        { store: 'inbox',    key: r => r.id },
+};
+const INBOX_STATUS = {
+  pending:      { label: '未処理',         cls: '' },
+  transcribed:  { label: '文字起こし済み', cls: 'accent' },
+  imported:     { label: '取り込み済み',   cls: 'good' },
+  needs_review: { label: '要確認',         cls: 'bad' },
+};
+
+/* ---------- 小さな道具 ---------- */
+const $ = sel => document.querySelector(sel);
+const nowIso = () => new Date().toISOString();
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+// Postgres の時刻はマイクロ秒まで付くので、Safari でも確実に読めるようミリ秒に揃えて比べる
+const toMs = s => s ? (Date.parse(String(s).replace(/(\.\d{3})\d+/, '$1')) || 0) : 0;
+const uid = (p = '') => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const norm = s => String(s ?? '').normalize('NFKC').toLowerCase();
+const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const fmtTime = s => { s = Math.max(0, Math.floor(s || 0)); const m = Math.floor(s / 60), r = s % 60; return `${m}:${String(r).padStart(2, '0')}`; };
+const fmtDate = s => s ? String(s).slice(0, 10).replace(/-/g, '/') : '';
+const fmtDateTime = s => { if (!s) return '—'; const d = new Date(toMs(s)); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const isHttpUrl = s => { try { const u = new URL(s); return u.protocol === 'https:' || u.protocol === 'http:'; } catch { return false; } };
+const isHttpsUrl = s => { try { return new URL(s).protocol === 'https:'; } catch { return false; } };
+
+/** DOM を安全に組み立てる（文字は必ず textContent で入れる。innerHTML は使わない） */
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+    else if (k === 'href') { if (/^(https?:|#|mailto:)/i.test(String(v))) el.setAttribute('href', v); }
+    else if (v === true) el.setAttribute(k, '');
+    else el.setAttribute(k, String(v));
+  }
+  appendKids(el, children);
+  return el;
+}
+function appendKids(el, kids) {
+  for (const c of kids.flat(Infinity)) {
+    if (c == null || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+}
+const ICON = {
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>',
+};
+function icon(name) { const s = document.createElement('span'); s.innerHTML = ICON[name]; return s.firstChild; } // 固定の SVG のみ
+
+/* ---------- トースト・モーダル ---------- */
+function toast(msg, opts = {}) {
+  const t = h('div', { class: 'toast', role: 'status' }, h('span', null, msg));
+  if (opts.action) t.append(h('button', { onclick: () => { opts.action.run(); t.remove(); } }, opts.action.label));
+  $('#toasts').append(t);
+  setTimeout(() => t.remove(), opts.ms || (opts.action ? 8000 : 3200));
+}
+function modal(build) {
+  const back = h('div', { class: 'modal-back' });
+  const box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true' });
+  const close = () => { back.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = e => { if (e.key === 'Escape') close(); };
+  back.addEventListener('click', e => { if (e.target === back) close(); });
+  document.addEventListener('keydown', onKey);
+  appendKids(box, [build(close)]);
+  back.append(box);
+  $('#modal-root').append(back);
+  const f = box.querySelector('input, textarea, button.primary');
+  if (f) setTimeout(() => f.focus(), 50);
+  return close;
+}
+/** 確認ダイアログ。消す操作などは必ずこれを通す */
+function confirmDialog({ title, body, ok = 'OK', danger = false }) {
+  return new Promise(resolve => {
+    modal(close => {
+      const done = v => { close(); resolve(v); };
+      return [
+        h('h2', null, title),
+        h('div', { class: 'muted', style: 'white-space:pre-line' }, body),
+        h('div', { class: 'actions' },
+          h('button', { class: 'btn', onclick: () => done(false) }, 'やめる'),
+          h('button', { class: 'btn primary' + (danger ? ' danger-fill' : ''), style: danger ? 'background:var(--bad);border-color:var(--bad);color:#fff' : null, onclick: () => done(true) }, ok)),
+      ];
+    });
+  });
+}
+/** クリップボードへコピー（クリックの中で同期的に呼ぶこと：iPhone の制約） */
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    return navigator.clipboard.writeText(text).then(() => true, () => legacyCopy(text));
+  }
+  return Promise.resolve(legacyCopy(text));
+}
+function legacyCopy(text) {
+  const ta = h('textarea', { style: 'position:fixed;top:-1000px;opacity:0', readonly: true });
+  ta.value = text; document.body.append(ta); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch {}
+  ta.remove(); return ok;
+}
+function openClaude() { window.open(CONFIG.claudeUrl, '_blank', 'noopener'); }
+
+/* ==================================================================
+   保存（IndexedDB）
+   ================================================================== */
+const DB_NAME = 'podstudy';
+const DB_VERSION = 1;
+let db = null;
+function openDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const d = req.result;
+      for (const { store } of Object.values(TABLES)) if (!d.objectStoreNames.contains(store)) d.createObjectStore(store, { keyPath: 'k' });
+      if (!d.objectStoreNames.contains('outbox')) d.createObjectStore('outbox', { keyPath: 'k' });
+      if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', { keyPath: 'key' });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => toast('古い画面が開いたままです。他のタブを閉じてください');
+  });
+}
+const reqP = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const txDone = tx => new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error || new Error('aborted')); });
+async function getAll(store) { return reqP(db.transaction(store).objectStore(store).getAll()); }
+async function metaGet(key) { const r = await reqP(db.transaction('meta').objectStore('meta').get(key)); return r ? r.value : undefined; }
+async function metaSet(key, value) { const tx = db.transaction('meta', 'readwrite'); tx.objectStore('meta').put({ key, value }); await txDone(tx); }
+
+/* メモリ上の状態（画面はこれを描く） */
+const S = {
+  episodes: new Map(), vocab: new Map(), progress: new Map(), quiz: new Map(), inbox: new Map(),
+  outboxCount: 0,
+};
+const storeMap = name => S[name];
+
+async function loadAll() {
+  for (const { store } of Object.values(TABLES)) {
+    const rows = await getAll(store);
+    const m = storeMap(store); m.clear();
+    for (const r of rows) m.set(r.k, r);
+  }
+  S.outboxCount = (await getAll('outbox')).length;
+}
+
+/** 端末内で変更する唯一の入口。データと送信待ちキューを同じトランザクションで保存する */
+async function commit(changes) {
+  const stores = [...new Set(changes.map(c => TABLES[c.table].store)), 'outbox'];
+  const tx = db.transaction(stores, 'readwrite');
+  const prepared = changes.map(({ table, row }) => {
+    const k = TABLES[table].key(row);
+    const full = Object.assign({}, row, { k });
+    tx.objectStore(TABLES[table].store).put(full);
+    const sendRow = Object.assign({}, row);
+    delete sendRow.k;
+    if (table === 'pod_episodes') { delete sendRow.transcript; delete sendRow.transcript_updated_at; } // 本文は送らない
+    tx.objectStore('outbox').put({ k: table + '|' + k, table, row: sendRow });
+    return { store: TABLES[table].store, k, full };
+  });
+  await txDone(tx);
+  for (const p of prepared) storeMap(p.store).set(p.k, p.full);
+  S.outboxCount = (await getAll('outbox')).length;
+  scheduleSync();
+  return prepared.map(p => p.full);
+}
+
+/* ---------- 参照用ヘルパー ---------- */
+const alive = r => r && !r.deleted_at;
+const episodes = () => [...S.episodes.values()].filter(e => alive(e) && e.imported_at);
+const vocabOf = epId => [...S.vocab.values()].filter(v => alive(v) && v.episode_id === epId).sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
+const allVocab = () => { const live = new Set(episodes().map(e => e.id)); return [...S.vocab.values()].filter(v => alive(v) && live.has(v.episode_id)); };
+const progressOf = v => S.progress.get(v.episode_id + '|' + v.vocab_id);
+const shows = () => [...new Set(episodes().map(e => e.show).filter(Boolean))].sort();
+function episodeAccuracy(epId) {
+  let c = 0, w = 0;
+  for (const v of vocabOf(epId)) { const p = progressOf(v); if (p && !p.deleted_at) { c += p.correct || 0; w += p.wrong || 0; } }
+  return c + w ? Math.round(c / (c + w) * 100) : null;
+}
+function sortEpisodes(list) {
+  return list.sort((a, b) => String(b.listened || b.published || '').localeCompare(String(a.listened || a.published || '')) || String(b.imported_at).localeCompare(String(a.imported_at)));
+}
+
+/* ==================================================================
+   同期（Supabase）
+   ================================================================== */
+const sync = { client: null, user: null, state: 'none', message: '', busy: false, blocked: false, lastAt: null, timer: null };
+function getClient() {
+  if (sync.client) return sync.client;
+  if (!window.supabase || !CONFIG.supabaseKey || CONFIG.supabaseKey.startsWith('__')) return null;
+  sync.client = window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey, {
+    auth: { storageKey: 'podstudy-auth', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+  });
+  return sync.client;
+}
+function setSyncState(state, message = '') {
+  sync.state = state; sync.message = message;
+  const pill = $('#sync-pill');
+  pill.dataset.state = state;
+  const labels = { none: '未ログイン', ok: '同期済み', busy: '同期中…', error: '同期エラー', offline: 'オフライン', blocked: '同期停止中' };
+  let label = labels[state] || '';
+  if ((state === 'ok' || state === 'offline' || state === 'error') && S.outboxCount) label += ` · 未送信${S.outboxCount}`;
+  $('#sync-label').textContent = label;
+  pill.title = message || label;
+}
+function refreshSyncPill() {
+  if (sync.blocked) return setSyncState('blocked', '別のアカウントのデータが端末にあります');
+  if (!sync.user) return setSyncState('none');
+  if (!navigator.onLine) return setSyncState('offline');
+  if (sync.busy) return setSyncState('busy');
+  setSyncState(sync.state === 'error' ? 'error' : 'ok', sync.message);
+}
+function scheduleSync(delay = 1500) {
+  clearTimeout(sync.timer);
+  sync.timer = setTimeout(() => syncNow(), delay);
+  refreshSyncPill();
+}
+function withTimeout(builder) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), CONFIG.syncTimeoutMs);
+  return builder.abortSignal(ctrl.signal).then(r => { clearTimeout(t); return r; }, e => { clearTimeout(t); throw e; });
+}
+
+/** アカウントと端末データの持ち主を照合する。別人なら同期を止めて、データを守る */
+async function checkOwner() {
+  if (!sync.user) return false;
+  const owner = await metaGet('owner');
+  if (!owner) { await metaSet('owner', sync.user.id); sync.blocked = false; return true; }
+  sync.blocked = owner !== sync.user.id;
+  return !sync.blocked;
+}
+
+async function syncNow({ manual = false } = {}) {
+  if (sync.busy) return;
+  const client = getClient();
+  if (!client || !sync.user) { refreshSyncPill(); if (manual) toast('先にログインしてください'); return; }
+  if (!navigator.onLine) { refreshSyncPill(); if (manual) toast('オフラインです。電波が戻ったら自動で同期します'); return; }
+  if (!(await checkOwner())) { refreshSyncPill(); if (manual) toast('別のアカウントのデータが端末にあるため、同期を止めています'); return; }
+  sync.busy = true; refreshSyncPill();
+  try {
+    await pushOutbox(client);   // ① 送信待ちを送る
+    const changed = await pullChanges(client); // ② 差分を受け取る
+    sync.lastAt = nowIso(); await metaSet('lastSyncAt', sync.lastAt);
+    sync.state = 'ok'; sync.message = '';
+    if (changed) rerender();
+    if (manual) toast('同期しました');
+  } catch (e) {
+    console.warn('sync failed', e);
+    sync.state = 'error';
+    sync.message = (e && (e.message || e.code)) || '通信エラー';
+    if (manual) toast('同期できませんでした（端末のデータはそのままです）');
+  } finally {
+    sync.busy = false; refreshSyncPill();
+  }
+}
+
+async function pushOutbox(client) {
+  const items = await getAll('outbox');
+  for (let i = 0; i < items.length; i += 100) {
+    const batch = items.slice(i, i + 100);
+    const { error } = await withTimeout(client.rpc('pod_push', { p_changes: batch.map(b => ({ table: b.table, row: b.row })) }));
+    if (error) throw error;
+    // 送っている間に同じ行がまた変わっていたら、キューに残して次回送る
+    const tx = db.transaction('outbox', 'readwrite');
+    const os = tx.objectStore('outbox');
+    for (const b of batch) {
+      const cur = await reqP(os.get(b.k));
+      if (cur && cur.row.updated_at === b.row.updated_at) os.delete(b.k);
+    }
+    await txDone(tx);
+  }
+  S.outboxCount = (await getAll('outbox')).length;
+}
+
+const PULL_OVERLAP_MS = 5 * 60 * 1000;
+async function pullChanges(client) {
+  const cursor = await metaGet('cursor');
+  const since = cursor ? new Date(toMs(cursor) - PULL_OVERLAP_MS).toISOString() : null;
+  const { data, error } = await withTimeout(client.rpc('pod_pull', { p_since: since }));
+  if (error) throw error;
+  // 形がおかしい返事は「失敗」として扱い、端末のデータには一切触らない
+  if (!data || typeof data !== 'object' || !data.server_time) throw new Error('サーバーの返事が不正です');
+  for (const t of Object.keys(TABLES)) if (data[t] != null && !Array.isArray(data[t])) throw new Error('サーバーの返事が不正です');
+  const changed = await applyRemote(data);
+  await metaSet('cursor', data.server_time);
+  return changed;
+}
+
+/**
+ * サーバーから来た行を端末に反映する。
+ *  - 空・欠けている → 何もしない（端末のデータは消さない）
+ *  - updated_at が新しい方を採用（同じなら何もしない）
+ *  - 削除はサーバーの行に deleted_at が付いている時だけ（印として保存）
+ *  - 本文（transcript）は NAS だけが書く。来たら採用し、空なら端末の本文を残す
+ */
+async function applyRemote(data) {
+  const writes = [];
+  for (const [table, def] of Object.entries(TABLES)) {
+    const rows = Array.isArray(data[table]) ? data[table] : [];
+    for (const remote of rows) {
+      if (!remote || typeof remote !== 'object') continue;
+      const k = def.key(remote);
+      if (!k || k.includes('undefined')) continue;
+      const local = storeMap(def.store).get(k);
+      let next = null;
+      if (!local || toMs(remote.updated_at) > toMs(local.updated_at)) {
+        next = Object.assign({}, remote, { k });
+        if (table === 'pod_episodes' && local && remote.transcript == null && local.transcript != null) {
+          next.transcript = local.transcript; next.transcript_updated_at = local.transcript_updated_at;
+        }
+      }
+      if (table === 'pod_episodes' && remote.transcript != null) {
+        const base = next || local;
+        if (base && (base.transcript == null || toMs(remote.transcript_updated_at) >= toMs(base.transcript_updated_at))) {
+          if (JSON.stringify(base.transcript) !== JSON.stringify(remote.transcript)) {
+            next = Object.assign({}, base, { transcript: remote.transcript, transcript_updated_at: remote.transcript_updated_at, k });
+          }
+        }
+      }
+      if (next) { delete next.user_id; delete next.synced_at; writes.push({ store: def.store, row: next }); }
+    }
+  }
+  if (!writes.length) return false;
+  const tx = db.transaction([...new Set(writes.map(w => w.store))], 'readwrite');
+  for (const w of writes) tx.objectStore(w.store).put(w.row);
+  await txDone(tx);
+  for (const w of writes) storeMap(w.store).set(w.row.k, w.row);
+  return true;
+}
+
+/* ---------- ログイン ---------- */
+async function initAuth() {
+  const client = getClient();
+  if (!client) return;
+  client.auth.onAuthStateChange((event, session) => {
+    const prev = sync.user && sync.user.id;
+    sync.user = session ? session.user : null;
+    if (sync.user && sync.user.id !== prev) setTimeout(() => syncNow(), 0); // コールバック内で await しない（supabase-js の推奨）
+    if (!sync.user) sync.blocked = false;
+    refreshSyncPill();
+  });
+  try {
+    const { data } = await client.auth.getSession();
+    sync.user = data && data.session ? data.session.user : null;
+  } catch { /* オフラインでも端末のデータで動く */ }
+  refreshSyncPill();
+}
+
+/* ==================================================================
+   取り込み（教材JSON）
+   ================================================================== */
+const SCHEMA_ID = 'podstudy.episode.v1';
+const ID_RE = /^[a-z0-9][a-z0-9-]{2,120}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_JSON_CHARS = 2_000_000;
+
+/** 貼り付けた文字から JSON を取り出す（```json ... ``` で囲まれていても可） */
+function extractJson(text) {
+  text = String(text || '').trim();
+  if (text.length > MAX_JSON_CHARS) throw new Error('大きすぎます（2MBまで）');
+  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence) text = fence[1].trim();
+  const a = text.indexOf('{'), b = text.lastIndexOf('}');
+  if (a < 0 || b < a) throw new Error('JSONが見つかりません');
+  try { return JSON.parse(text.slice(a, b + 1)); }
+  catch (e) { throw new Error('JSONの形が正しくありません：' + e.message); }
+}
+
+/** 教材JSONを検査し、取り込める形に整える。エラーは errors、注意は warnings */
+function validateEpisode(j) {
+  const errors = [], warnings = [];
+  const str = (v, max = 2000) => typeof v === 'string' ? v.trim().slice(0, max) : null;
+  const strList = (v, max = 4000) => Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim().slice(0, max)) : [];
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return { errors: ['JSONの中身がオブジェクトではありません'], warnings };
+  if (j.schema !== SCHEMA_ID) errors.push(`schema が "${SCHEMA_ID}" ではありません`);
+  const id = str(j.id, 200);
+  if (!id || !ID_RE.test(id)) errors.push('id は半角の小文字・数字・ハイフンで3〜121文字にしてください');
+  const title = str(j.title, 300);
+  if (!title) errors.push('title がありません');
+  const show = str(j.show, 200);
+  if (!show) errors.push('show（番組名）がありません');
+  const dateOrNull = (v, name) => { if (v == null || v === '') return null; if (typeof v === 'string' && DATE_RE.test(v)) return v; warnings.push(`${name} の日付の形が違うため空にしました`); return null; };
+  const links = {};
+  for (const key of ['episode', 'audio', 'transcript']) {
+    const v = j.links && j.links[key];
+    if (v == null || v === '') { links[key] = null; continue; }
+    if (typeof v === 'string' && isHttpUrl(v)) links[key] = v.trim();
+    else { links[key] = null; warnings.push(`links.${key} が http(s) のURLではないため空にしました`); }
+  }
+  if (links.audio && !isHttpsUrl(links.audio)) warnings.push('音声URLが https ではないため、アプリでは再生できません');
+  const summary = { en: strList(j.summary && j.summary.en), ja: strList(j.summary && j.summary.ja) };
+  if (!summary.en.length && !summary.ja.length) warnings.push('要約がありません');
+  const vocab = [];
+  const seen = new Set();
+  (Array.isArray(j.vocab) ? j.vocab : []).forEach((v, i) => {
+    if (!v || typeof v !== 'object') return;
+    const vid = str(v.id, 60), term = str(v.term, 200);
+    if (!vid || !term) { errors.push(`vocab[${i}] に id か term がありません`); return; }
+    if (seen.has(vid)) { errors.push(`vocab の id "${vid}" が重複しています`); return; }
+    seen.add(vid);
+    vocab.push({ vocab_id: vid, term, pos: str(v.pos, 60), meaning_ja: str(v.meaning_ja, 500), example_en: str(v.example_en, 1000), example_ja: str(v.example_ja, 1000), level: str(v.level, 20), sort: i });
+  });
+  if (!vocab.length) warnings.push('語彙がありません');
+  const comprehension = [];
+  (Array.isArray(j.comprehension) ? j.comprehension : []).forEach((c, i) => {
+    const q = c && str(c.q, 1000), choices = c ? strList(c.choices, 500) : [];
+    const ans = c && Number.isInteger(c.answer) ? c.answer : -1;
+    if (!q || choices.length < 2 || ans < 0 || ans >= choices.length) { warnings.push(`理解チェック${i + 1}問目の形が正しくないため外しました`); return; }
+    comprehension.push({ q, choices, answer: ans, explain: str(c.explain, 2000) });
+  });
+  if (j.transcript != null) warnings.push('JSONの transcript は使いません（本文は NAS の文字起こしが入れます）');
+  const dur = Number.isFinite(j.duration_min) ? Math.round(j.duration_min) : null;
+  const fileSlug = str(j.file_slug, 80);
+  const row = {
+    id, show, title, theme: str(j.theme, 300),
+    published: dateOrNull(j.published, 'published'), listened: dateOrNull(j.listened, 'listened'),
+    duration_min: dur, file_slug: fileSlug && /^[a-z0-9][a-z0-9_-]*$/.test(fileSlug) ? fileSlug : null,
+    links, summary, comprehension, discussion: strList(j.discussion, 1000),
+  };
+  return { errors, warnings, row, vocab, inboxId: str(j.inbox_id, 100) };
+}
+
+/** 取り込みの影響を調べる（上書き・語彙の差し替え・削除） */
+function planImport(parsed) {
+  const existing = S.episodes.get(parsed.row.id);
+  const isOverwrite = !!(existing && existing.imported_at && !existing.deleted_at);
+  const oldVocab = new Map(vocabOf(parsed.row.id).map(v => [v.vocab_id, v]));
+  const changedTerms = [], removed = [];
+  for (const v of parsed.vocab) {
+    const old = oldVocab.get(v.vocab_id);
+    if (old && norm(old.term) !== norm(v.term)) changedTerms.push({ from: old.term, to: v.term, vocab_id: v.vocab_id });
+  }
+  const newIds = new Set(parsed.vocab.map(v => v.vocab_id));
+  for (const [vid, v] of oldVocab) if (!newIds.has(vid)) removed.push(v);
+  // 対応する「あとで箱」：JSON の inbox_id → episode_id → URL の順で探す
+  const inboxList = [...S.inbox.values()].filter(alive);
+  const inbox = (parsed.inboxId && S.inbox.get(parsed.inboxId) && alive(S.inbox.get(parsed.inboxId)) ? S.inbox.get(parsed.inboxId) : null)
+    || inboxList.find(i => i.episode_id === parsed.row.id)
+    || (parsed.row.links.episode ? inboxList.find(i => i.url === parsed.row.links.episode) : null)
+    || null;
+  return { existing, isOverwrite, changedTerms, removed, inbox, hasTranscript: !!(existing && existing.transcript != null) };
+}
+
+async function doImport(parsed, plan, opts) {
+  const ts = nowIso();
+  const existing = plan.existing;
+  const row = Object.assign({}, parsed.row, {
+    links: Object.assign({}, parsed.row.links, { audio: opts.audio || parsed.row.links.audio || (existing && existing.links && existing.links.audio) || null }),
+    imported_at: ts, updated_at: ts, deleted_at: null,
+  });
+  // 本文は端末にあるものを残す（JSON の transcript は使わない）
+  if (existing) { row.transcript = existing.transcript ?? null; row.transcript_updated_at = existing.transcript_updated_at ?? null; }
+  else { row.transcript = null; row.transcript_updated_at = null; }
+  const changes = [{ table: 'pod_episodes', row }];
+  for (const v of parsed.vocab) changes.push({ table: 'pod_vocab', row: Object.assign({ episode_id: row.id }, v, { updated_at: ts, deleted_at: null }) });
+  for (const v of plan.removed) { const r = Object.assign({}, v, { updated_at: ts, deleted_at: ts }); delete r.k; changes.push({ table: 'pod_vocab', row: r }); }
+  // 同じ語彙IDで単語が変わったら、前の単語の成績を引き継がない
+  for (const c of plan.changedTerms) {
+    const p = S.progress.get(row.id + '|' + c.vocab_id);
+    if (p) { const r = Object.assign({}, p, { status: null, correct: 0, wrong: 0, last_seen: null, updated_at: ts }); delete r.k; changes.push({ table: 'pod_progress', row: r }); }
+  }
+  const inbox = opts.inboxId ? S.inbox.get(opts.inboxId) : null;
+  if (inbox) { const r = Object.assign({}, inbox, { status: 'imported', episode_id: row.id, note: null, updated_at: ts }); delete r.k; changes.push({ table: 'pod_inbox', row: r }); }
+  await commit(changes);
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  return row;
+}
+
+/* ==================================================================
+   Markdown 書き出し・Claude への受け渡し
+   ================================================================== */
+function slugify(s) {
+  return String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '');
+}
+function mdFileName(ep) {
+  const date = ep.published || ep.listened || 'undated';
+  let slug = ep.file_slug;
+  if (!slug) {
+    const showPart = slugify(String(ep.show || '').split('/').pop());
+    const titlePart = slugify(String(ep.title || '').split(/[?!:.]/)[0]);
+    slug = [showPart, titlePart].filter(Boolean).join('_') || ep.id;
+  }
+  return `${date}_${slug}.md`;
+}
+const yamlStr = v => JSON.stringify(v == null ? '' : String(v)); // JSON の文字列は YAML としても正しい
+function transcriptLines(tr) {
+  if (tr == null) return [];
+  if (typeof tr === 'string') return tr.split(/\n{2,}/).map(t => ({ t: null, text: t.trim() })).filter(x => x.text);
+  if (Array.isArray(tr)) return tr.filter(x => x && typeof x.text === 'string').map(x => ({ t: Number.isFinite(x.t) ? x.t : null, text: x.text }));
+  return [];
+}
+function episodeMarkdown(ep) {
+  const L = [];
+  L.push('---', `id: ${yamlStr(ep.id)}`, `show: ${yamlStr(ep.show)}`, `title: ${yamlStr(ep.title)}`,
+    `published: ${yamlStr(ep.published)}`, `listened: ${yamlStr(ep.listened)}`, `theme: ${yamlStr(ep.theme)}`,
+    `episode_url: ${yamlStr(ep.links && ep.links.episode)}`, `audio_url: ${yamlStr(ep.links && ep.links.audio)}`,
+    `transcript_url: ${yamlStr(ep.links && ep.links.transcript)}`, '---', '');
+  L.push(`# ${ep.title}`, '');
+  L.push(`- 番組: ${ep.show || ''}`);
+  if (ep.published) L.push(`- 公開日: ${ep.published}`);
+  if (ep.listened) L.push(`- 聴いた日: ${ep.listened}`);
+  if (ep.duration_min) L.push(`- 長さ: 約${ep.duration_min}分`);
+  if (ep.theme) L.push(`- テーマ: ${ep.theme}`);
+  if (ep.links && ep.links.episode) L.push(`- リンク: ${ep.links.episode}`);
+  L.push('');
+  const sum = ep.summary || {};
+  L.push('## 要約（English）', '', ...(sum.en || []).map(s => `- ${s}`), '');
+  L.push('## 要約（日本語）', '', ...(sum.ja || []).map(s => `- ${s}`), '');
+  L.push('## 語彙', '');
+  for (const v of vocabOf(ep.id)) {
+    const tags = [v.pos, v.level].filter(Boolean).join(', ');
+    L.push(`### ${v.term}${tags ? ` (${tags})` : ''}`, '');
+    if (v.meaning_ja) L.push(`- 意味: ${v.meaning_ja}`);
+    if (v.example_en) L.push(`- 例文: ${v.example_en}`);
+    if (v.example_ja) L.push(`- 訳: ${v.example_ja}`);
+    L.push('');
+  }
+  if ((ep.comprehension || []).length) {
+    L.push('## 理解チェック', '');
+    ep.comprehension.forEach((c, i) => {
+      L.push(`${i + 1}. ${c.q}`);
+      c.choices.forEach((ch, j) => L.push(`   - ${String.fromCharCode(65 + j)}. ${ch}${j === c.answer ? ' ✅' : ''}`));
+      if (c.explain) L.push(`   - 解説: ${c.explain}`);
+      L.push('');
+    });
+  }
+  if ((ep.discussion || []).length) L.push('## ディスカッション', '', ...ep.discussion.map(d => `- ${d}`), '');
+  const lines = transcriptLines(ep.transcript);
+  L.push('## 本文', '');
+  if (lines.length) for (const x of lines) L.push(x.t != null ? `[${fmtTime(x.t)}] ${x.text}` : x.text, '');
+  else L.push('（本文はまだありません）', '');
+  return L.join('\n');
+}
+function downloadText(name, text) {
+  const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+  const file = typeof File === 'function' ? new File([blob], name, { type: 'text/markdown' }) : null;
+  // iPhone ではファイル保存より共有シートの方が確実
+  if (file && navigator.canShare && navigator.canShare({ files: [file] }) && /iPhone|iPad|iPod/.test(navigator.userAgent)) {
+    navigator.share({ files: [file] }).catch(() => {});
+    return;
+  }
+  const a = h('a', { download: name });
+  a.href = URL.createObjectURL(blob);
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function exportAllMarkdown(list) {
+  const files = list.map(ep => new File([episodeMarkdown(ep)], mdFileName(ep), { type: 'text/markdown' }));
+  if (navigator.canShare && files.length && navigator.canShare({ files })) { navigator.share({ files }).catch(() => {}); return; }
+  list.forEach((ep, i) => setTimeout(() => downloadText(mdFileName(ep), episodeMarkdown(ep)), i * 300));
+}
+
+/** 教材JSONを作ってもらう指示文（本文と一緒にコピーする） */
+function claudeMaterialPrompt(inbox, transcript) {
+  const fixedId = inbox.episode_id;
+  return [
+    'あなたは英語学習教材の作成者です。以下のポッドキャスト本文から、学習アプリ「podstudy」に取り込む教材JSONを作ってください。',
+    '',
+    '## 出力のルール',
+    '- 出力は JSON だけを ```json で囲んで1つ返す（説明文は不要）',
+    `- "schema" は "${SCHEMA_ID}"`,
+    fixedId ? `- "id" は必ず "${fixedId}"` : '- "id" は「番組の略称-公開日-タイトルの要約」を半角小文字・数字・ハイフンでつなぐ（例：ted-cornerpiece-2026-11-30-a-favor）',
+    `- "inbox_id" は "${inbox.id}"`,
+    `- "listened"（聴いた日）は "${todayStr()}"。"published"（公開日）が分からなければ null`,
+    '- "file_slug"：Markdownのファイル名用。番組名とタイトルを短くした半角小文字（例：corner-piece_a-favor）',
+    `- "links.episode" は "${inbox.url}"。"links.audio"（mp3のURL）と "links.transcript" は分かる場合だけ、分からなければ null`,
+    '- "summary"：英語の要点（en）と、その日本語訳（ja）をそれぞれ5〜7個',
+    '- "vocab"：上級寄りの慣用表現を中心に10〜12個。id は v1, v2… の連番',
+    '  - "example_en" は番組からの引用ではなく、学習用に作った例文にする',
+    '  - "example_en" には "term" と同じつづりをそのまま含める（穴埋めクイズに使うため）',
+    '  - "level" は CEFR（B2, C1 など）',
+    '- "comprehension"：内容理解の4択を4〜5問。"q" と "explain" は日本語、"choices" は4つ、"answer" は正解の番号（0始まり）',
+    '- "discussion"：英語の問いを3つ',
+    '- "transcript" は null（本文は入れない）',
+    '- 本文に書かれていないことは作らない。わからない項目は null にする',
+    '',
+    '## 形式',
+    '```json',
+    JSON.stringify({
+      schema: SCHEMA_ID, id: fixedId || 'show-yyyy-mm-dd-short-title', inbox_id: inbox.id, show: inbox.show || '番組名', title: 'エピソード名',
+      published: 'YYYY-MM-DD', listened: todayStr(), duration_min: 30, theme: '日本語でテーマ', file_slug: 'show_short-title',
+      links: { episode: inbox.url, audio: null, transcript: null },
+      summary: { en: ['Point 1'], ja: ['要点1'] },
+      vocab: [{ id: 'v1', term: 'tit-for-tat', pos: 'noun/adj', meaning_ja: '意味', example_en: 'It turned into a tit-for-tat argument.', example_ja: '訳', level: 'B2' }],
+      comprehension: [{ q: '質問文', choices: ['A', 'B', 'C', 'D'], answer: 0, explain: '解説' }],
+      discussion: ['Question?'], transcript: null,
+    }, null, 2),
+    '```',
+    '',
+    '## 本文',
+    '',
+    transcript.trim(),
+  ].join('\n');
+}
+function questionContext(list, label) {
+  return [
+    `以下は、私が英語ポッドキャストで学んだ内容のメモ（${label}・${list.length}件）です。これをもとに、このあと私が書く質問に日本語で答えてください。メモにないことは推測だと分かるように書いてください。`,
+    '',
+    ...list.map(ep => episodeMarkdown(ep) + '\n\n========\n'),
+    '',
+    '【質問】',
+    '',
+  ].join('\n');
+}
+
+/* ==================================================================
+   検索（AIなし・オフライン）
+   ================================================================== */
+function searchEpisodes(query) {
+  const terms = norm(query).split(/\s+/).filter(Boolean);
+  if (!terms.length) return [];
+  const results = [];
+  for (const ep of episodes()) {
+    const fields = [];
+    fields.push({ where: 'タイトル', tab: 'summary', text: ep.title || '' });
+    fields.push({ where: '番組', tab: 'summary', text: [ep.show, ep.theme].filter(Boolean).join(' / ') });
+    for (const s of (ep.summary && ep.summary.en) || []) fields.push({ where: '要約(英)', tab: 'summary', text: s });
+    for (const s of (ep.summary && ep.summary.ja) || []) fields.push({ where: '要約(日)', tab: 'summary', lang: 'ja', text: s });
+    for (const v of vocabOf(ep.id)) fields.push({ where: '語彙', tab: 'vocab', text: [v.term, v.meaning_ja, v.example_en, v.example_ja].filter(Boolean).join(' — ') });
+    for (const x of transcriptLines(ep.transcript)) fields.push({ where: '本文', tab: 'transcript', text: x.text });
+    const all = norm(fields.map(f => f.text).join('\n'));
+    if (!terms.every(t => all.includes(t))) continue;
+    const hits = fields.filter(f => terms.some(t => norm(f.text).includes(t)));
+    results.push({ ep, hits, score: hits.length });
+  }
+  return results.sort((a, b) => b.score - a.score);
+}
+function snippet(text, terms, len = 90) {
+  const n = norm(text);
+  let pos = -1;
+  for (const t of terms) { const p = n.indexOf(t); if (p >= 0 && (pos < 0 || p < pos)) pos = p; }
+  // NFKC で文字数が変わる場合があるので、元の文字列でおおよその位置を使う
+  const start = Math.max(0, pos - Math.floor(len / 3));
+  let s = text.slice(start, start + len);
+  if (start > 0) s = '…' + s;
+  if (start + len < text.length) s += '…';
+  return s;
+}
+/** 文字列の中の語句を <mark> で囲んだ DOM にする */
+function highlight(text, terms) {
+  const frag = document.createDocumentFragment();
+  const list = terms.filter(Boolean).sort((a, b) => b.length - a.length);
+  if (!list.length) { frag.append(text); return frag; }
+  const re = new RegExp('(' + list.map(escapeRe).join('|') + ')', 'gi');
+  let last = 0;
+  String(text).replace(re, (m, _g, idx) => {
+    if (idx > last) frag.append(text.slice(last, idx));
+    frag.append(h('mark', null, m));
+    last = idx + m.length;
+    return m;
+  });
+  if (last < text.length) frag.append(text.slice(last));
+  return frag;
+}
+/** 語彙の term から本文で探す形を作る（"(someone)" などの括弧は外す） */
+function termPatterns(term) {
+  const base = String(term).replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  return [...new Set([term, base].filter(t => t && t.length >= 2))];
+}
+
+/* ==================================================================
+   クイズ
+   ================================================================== */
+function clozeOf(v) {
+  if (!v.example_en) return null;
+  for (const p of termPatterns(v.term)) {
+    const re = new RegExp('(^|[^A-Za-z])(' + escapeRe(p) + ')(?![A-Za-z])', 'i');
+    const m = v.example_en.match(re);
+    if (m) return v.example_en.slice(0, m.index + m[1].length) + '＿＿＿＿' + v.example_en.slice(m.index + m[1].length + m[2].length);
+  }
+  return null;
+}
+function scopeVocab(scope) {
+  let list = allVocab();
+  if (scope.type === 'show') { const ids = new Set(episodes().filter(e => e.show === scope.value).map(e => e.id)); list = list.filter(v => ids.has(v.episode_id)); }
+  if (scope.type === 'episode') list = list.filter(v => v.episode_id === scope.value);
+  if (scope.type === 'review') list = list.filter(v => { const p = progressOf(v); return p && !p.deleted_at && p.status === 'review'; });
+  return list;
+}
+function scopeEpisodes(scope) {
+  if (scope.type === 'review') return [];
+  if (scope.type === 'show') return episodes().filter(e => e.show === scope.value);
+  if (scope.type === 'episode') return episodes().filter(e => e.id === scope.value);
+  return episodes();
+}
+function pickDistractors(answer, pool, field) {
+  const seen = new Set([norm(answer)]);
+  const out = [];
+  for (const v of shuffle(pool)) {
+    const val = v[field];
+    if (!val || seen.has(norm(val))) continue;
+    seen.add(norm(val)); out.push(val);
+    if (out.length === 3) break;
+  }
+  return out.length === 3 ? out : null;
+}
+function makeChoices(answer, distractors) {
+  const choices = shuffle([answer, ...distractors]);
+  return { choices, answer: choices.indexOf(answer) };
+}
+/** 出題を作る。足りない形式は飛ばし、問題数が足りなければある分だけ出す */
+function buildQuiz(scope, types, count = 10) {
+  const vocab = scopeVocab(scope);
+  const everyVocab = allVocab();
+  const cands = [];
+  for (const v of vocab) {
+    if (types.meaning && v.meaning_ja) cands.push({ kind: 'meaning', v });
+    if (types.term && v.meaning_ja) cands.push({ kind: 'term', v });
+    if (types.cloze && clozeOf(v)) cands.push({ kind: 'cloze', v });
+  }
+  if (types.comp) for (const ep of scopeEpisodes(scope)) (ep.comprehension || []).forEach((c, i) => cands.push({ kind: 'comp', ep, i }));
+  const questions = [];
+  const usedVocab = new Set();
+  const ordered = shuffle(cands);
+  // できるだけ同じ語彙が2回出ないように、まず1語1問で選ぶ
+  for (const pass of [0, 1]) {
+    for (const c of ordered) {
+      if (questions.length >= count) break;
+      if (c.used) continue;
+      const vk = c.v ? c.v.episode_id + '|' + c.v.vocab_id : null;
+      if (pass === 0 && vk && usedVocab.has(vk)) continue;
+      const q = makeQuestion(c, vocab, everyVocab);
+      c.used = true;
+      if (!q) continue;
+      if (vk) usedVocab.add(vk);
+      questions.push(q);
+    }
+  }
+  return questions;
+}
+function makeQuestion(c, scopePool, everyVocab) {
+  const pool = arr => arr.filter(x => !(x.episode_id === c.v.episode_id && x.vocab_id === c.v.vocab_id));
+  const near = c.v ? pool(scopePool.length >= 4 ? scopePool : everyVocab) : null;
+  const pick = field => pickDistractors(c.v[field], near, field) || pickDistractors(c.v[field], pool(everyVocab), field);
+  if (c.kind === 'meaning') {
+    const d = pick('meaning_ja'); if (!d) return null;
+    return Object.assign({ kind: c.kind, v: c.v, label: '意味は？', prompt: c.v.term }, makeChoices(c.v.meaning_ja, d));
+  }
+  if (c.kind === 'term') {
+    const d = pick('term'); if (!d) return null;
+    return Object.assign({ kind: c.kind, v: c.v, label: 'この意味の表現は？', prompt: c.v.meaning_ja, long: true }, makeChoices(c.v.term, d));
+  }
+  if (c.kind === 'cloze') {
+    const d = pick('term'); if (!d) return null;
+    return Object.assign({ kind: c.kind, v: c.v, label: '空欄に入る表現は？', prompt: clozeOf(c.v), sub: c.v.example_ja, long: true }, makeChoices(c.v.term, d));
+  }
+  if (c.kind === 'comp') {
+    const item = c.ep.comprehension[c.i];
+    const ans = item.choices[item.answer];
+    const choices = shuffle(item.choices);
+    return { kind: c.kind, ep: c.ep, label: '理解チェック', prompt: item.q, long: true, choices, answer: choices.indexOf(ans), explain: item.explain };
+  }
+  return null;
+}
+/** 1問ごとに記録する（途中でやめても、それまでの記録は残る） */
+async function recordAnswer(q, correct) {
+  if (!q.v) return;
+  const ts = nowIso();
+  const p = progressOf(q.v) || { episode_id: q.v.episode_id, vocab_id: q.v.vocab_id, status: null, correct: 0, wrong: 0 };
+  const row = Object.assign({}, p, {
+    correct: (p.correct || 0) + (correct ? 1 : 0), wrong: (p.wrong || 0) + (correct ? 0 : 1),
+    status: correct ? p.status : 'review', last_seen: ts, updated_at: ts, deleted_at: null,
+  });
+  delete row.k;
+  await commit([{ table: 'pod_progress', row }]);
+}
+async function setVocabStatus(v, status) {
+  const ts = nowIso();
+  const p = progressOf(v) || { episode_id: v.episode_id, vocab_id: v.vocab_id, correct: 0, wrong: 0, last_seen: null };
+  const row = Object.assign({}, p, { status, updated_at: ts, deleted_at: null });
+  delete row.k;
+  await commit([{ table: 'pod_progress', row }]);
+}
+
+/* ==================================================================
+   音声プレーヤー（画面を切り替えても続く）
+   ================================================================== */
+const audio = new Audio();
+audio.preload = 'none';
+const player = { epId: null, rate: Number(localStorage.getItem('podstudy.rate')) || 1 };
+function loadEpisodeAudio(ep) {
+  const url = ep.links && ep.links.audio;
+  if (player.epId === ep.id) return;
+  if (!url || !isHttpsUrl(url)) return;
+  if (!audio.paused && player.epId) return; // 別の回を再生中なら勝手に切り替えない
+  player.epId = ep.id;
+  audio.src = url;
+  audio.playbackRate = player.rate;
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: ep.title, artist: ep.show || 'podstudy', artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] });
+    navigator.mediaSession.setActionHandler('play', () => audio.play());
+    navigator.mediaSession.setActionHandler('pause', () => audio.pause());
+    navigator.mediaSession.setActionHandler('seekbackward', () => seekBy(-15));
+    navigator.mediaSession.setActionHandler('seekforward', () => seekBy(30));
+  }
+}
+function playEpisode(ep, at) {
+  if (player.epId !== ep.id) { audio.pause(); player.epId = null; loadEpisodeAudio(ep); }
+  if (player.epId !== ep.id) return;
+  if (at != null) audio.currentTime = at;
+  audio.play().catch(() => toast('再生できませんでした（電波やURLを確認してください）'));
+}
+function seekBy(sec) { if (!player.epId) return; audio.currentTime = Math.max(0, Math.min((audio.duration || Infinity), audio.currentTime + sec)); }
+function setRate(r) { player.rate = r; audio.playbackRate = r; localStorage.setItem('podstudy.rate', String(r)); }
+function updateMini() {
+  const mini = $('#mini');
+  const ep = player.epId && S.episodes.get(player.epId);
+  const onThatPage = route.name === 'episode' && route.id === player.epId;
+  mini.hidden = !ep || onThatPage || (audio.paused && audio.currentTime === 0);
+  if (!ep) return;
+  $('#mini-title').textContent = ep.title;
+  $('#mini-title').setAttribute('href', '#/episode/' + encodeURIComponent(ep.id));
+  const btn = $('#mini-play');
+  btn.replaceChildren(icon(audio.paused ? 'play' : 'pause'));
+  btn.setAttribute('aria-label', audio.paused ? '再生' : '一時停止');
+}
+['play', 'pause', 'ended', 'loadedmetadata', 'emptied'].forEach(ev => audio.addEventListener(ev, () => { updateMini(); updatePlayerUi(); }));
+audio.addEventListener('timeupdate', () => updatePlayerUi(true));
+let updatePlayerUi = () => {};
+
+/* ==================================================================
+   画面（ルーター）
+   ================================================================== */
+let route = { name: 'list' };
+function parseRoute() {
+  const parts = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+  const name = parts[0] || 'list';
+  if (name === 'episode' && parts[1]) return { name, id: parts[1], tab: parts[2] || 'summary' };
+  if (['list', 'inbox', 'search', 'quiz', 'import'].includes(name)) return { name };
+  return { name: 'list' };
+}
+function go(hash) { if (location.hash !== hash) location.hash = hash; else rerender(); }
+const TITLES = { list: 'エピソード', inbox: 'あとで箱', search: '検索・質問', quiz: 'クイズ', import: '取り込み' };
+let viewState = {}; // 画面ごとの一時的な状態（入力中の文字など）
+
+function rerender(opts = {}) {
+  const prev = route;
+  route = parseRoute();
+  const sameView = prev.name === route.name && prev.id === route.id;
+  const view = $('#view');
+  const y = window.scrollY;
+  const tab = route.name === 'episode' ? 'list' : route.name;
+  document.querySelectorAll('.tabbar a').forEach(a => {
+    if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+  $('#back-btn').hidden = route.name !== 'episode';
+  $('#page-title').textContent = route.name === 'episode' ? '' : TITLES[route.name];
+  updatePlayerUi = () => {};
+  const node = ({ list: viewList, episode: viewEpisode, inbox: viewInbox, search: viewSearch, quiz: viewQuiz, import: viewImport })[route.name]();
+  view.replaceChildren(node);
+  if (sameView && !opts.top) window.scrollTo(0, y); else window.scrollTo(0, 0);
+  updateMini();
+  const pending = [...S.inbox.values()].filter(i => alive(i) && (i.status === 'transcribed' || i.status === 'needs_review')).length;
+  const badge = $('#inbox-badge'); badge.hidden = !pending; badge.textContent = pending;
+}
+
+/* ---------- 一覧 ---------- */
+function viewList() {
+  const filter = viewState.listShow || '';
+  const all = episodes();
+  if (!all.length) {
+    return h('div', { class: 'empty' },
+      h('div', { class: 'big' }, '🎧'),
+      h('p', null, h('b', null, 'まだエピソードがありません')),
+      h('p', { class: 'small' }, '「取り込み」に教材JSONを貼ると、ここに並びます。'),
+      h('div', { class: 'row', style: 'justify-content:center;margin-top:16px' },
+        h('a', { class: 'btn primary', href: '#/import' }, '取り込みへ'),
+        h('a', { class: 'btn', href: '#/inbox' }, 'あとで箱へ')));
+  }
+  const list = sortEpisodes(all.filter(e => !filter || e.show === filter));
+  const wrap = h('div');
+  const sh = shows();
+  if (sh.length > 1) {
+    wrap.append(h('div', { class: 'filters', role: 'group', 'aria-label': '番組で絞り込み' },
+      [''].concat(sh).map(s => h('button', { 'aria-pressed': String(filter === s), onclick: () => { viewState.listShow = s; rerender(); } }, s || 'すべて'))));
+  }
+  wrap.append(h('div', { class: 'stack' }, list.map(ep => {
+    const acc = episodeAccuracy(ep.id);
+    return h('a', { class: 'card ep-card', href: '#/episode/' + encodeURIComponent(ep.id) },
+      h('div', { class: 'row' }, h('span', { class: 'chip accent ellipsis', style: 'max-width:70%' }, ep.show || '番組不明'), h('span', { class: 'grow' }), h('span', { class: 'tiny faint nowrap' }, ep.listened ? '聴いた日 ' + fmtDate(ep.listened) : fmtDate(ep.published))),
+      h('div', { class: 'title' }, ep.title),
+      ep.theme ? h('div', { class: 'small muted' }, ep.theme) : null,
+      h('div', { class: 'meta' },
+        h('span', null, '語彙 ', h('b', null, vocabOf(ep.id).length)),
+        h('span', null, '語彙正答率 ', h('b', null, acc == null ? '—' : acc + '%')),
+        ep.transcript != null ? h('span', null, '本文あり') : null));
+  })));
+  return wrap;
+}
+
+/* ---------- 学習画面 ---------- */
+function viewEpisode() {
+  const ep = S.episodes.get(route.id);
+  if (!ep || !alive(ep) || !ep.imported_at) return h('div', { class: 'empty' }, h('p', null, 'エピソードが見つかりません'), h('a', { class: 'btn', href: '#/list' }, '一覧へ'));
+  $('#page-title').textContent = ep.show || '';
+  loadEpisodeAudio(ep);
+  const wrap = h('div');
+  wrap.append(h('div', { class: 'ep-head', style: 'margin:4px 2px 12px' },
+    h('h2', null, ep.title),
+    h('div', { class: 'row wrap small muted', style: 'margin-top:6px;gap:6px 12px' },
+      ep.published ? h('span', null, '公開 ' + fmtDate(ep.published)) : null,
+      ep.listened ? h('span', null, '聴いた日 ' + fmtDate(ep.listened)) : null,
+      ep.duration_min ? h('span', null, '約' + ep.duration_min + '分') : null,
+      ep.theme ? h('span', { class: 'chip' }, ep.theme) : null)));
+  wrap.append(renderPlayer(ep));
+  const tabs = [['summary', '要約'], ['vocab', '語彙'], ['transcript', '本文'], ['comp', '理解チェック'], ['discussion', 'ディスカッション'], ['more', 'その他']];
+  wrap.append(h('div', { class: 'subtabs', role: 'tablist' }, tabs.map(([k, l]) =>
+    h('button', { role: 'tab', 'aria-selected': String(route.tab === k), onclick: () => go(`#/episode/${encodeURIComponent(ep.id)}/${k}`) }, l))));
+  const body = ({ summary: epSummary, vocab: epVocab, transcript: epTranscript, comp: epComp, discussion: epDiscussion, more: epMore }[route.tab] || epSummary)(ep);
+  wrap.append(body);
+  return wrap;
+}
+function renderPlayer(ep) {
+  const url = ep.links && ep.links.audio;
+  if (!url) return h('div', { class: 'card player small muted' }, '🔇 この回は音声URLがありません（Podcastsアプリで聴いてください）');
+  if (!isHttpsUrl(url)) return h('div', { class: 'card player small muted' }, '🔇 音声URLが https ではないため再生できません');
+  const mine = player.epId === ep.id;
+  const card = h('div', { class: 'card player' });
+  if (!navigator.onLine && !(mine && audio.readyState > 2)) {
+    card.append(h('div', { class: 'small muted' }, '📵 オフラインのため再生できません。オフラインで聴くときは Podcasts アプリのダウンロードを使ってください。'));
+    return card;
+  }
+  if (!mine) {
+    card.append(h('div', { class: 'row' }, h('div', { class: 'grow small muted' }, '別の回を再生中です'),
+      h('button', { class: 'btn small primary', onclick: () => { playEpisode(ep); rerender(); } }, 'この回を再生')));
+    return card;
+  }
+  const range = h('input', { type: 'range', min: 0, max: 1000, value: 0, 'aria-label': '再生位置' });
+  const cur = h('span'), dur = h('span');
+  const playBtn = h('button', { class: 'play', 'aria-label': '再生', onclick: () => audio.paused ? playEpisode(ep) : audio.pause() });
+  let dragging = false;
+  range.addEventListener('input', () => { dragging = true; if (audio.duration) cur.textContent = fmtTime(range.value / 1000 * audio.duration); });
+  range.addEventListener('change', () => { if (audio.duration) audio.currentTime = range.value / 1000 * audio.duration; dragging = false; });
+  const rate = h('select', { 'aria-label': '再生速度', onchange: e => setRate(Number(e.target.value)) },
+    [0.75, 1, 1.25, 1.5].map(r => h('option', { value: r, selected: r === player.rate }, r + '×')));
+  card.append(range, h('div', { class: 'times' }, cur, dur),
+    h('div', { class: 'controls' },
+      h('button', { class: 'skip', 'aria-label': '15秒戻す', onclick: () => seekBy(-15) }, '−15'),
+      playBtn,
+      h('button', { class: 'skip', 'aria-label': '30秒送る', onclick: () => seekBy(30) }, '+30'),
+      rate));
+  updatePlayerUi = (timeOnly) => {
+    if (!dragging && audio.duration) range.value = Math.round(audio.currentTime / audio.duration * 1000);
+    cur.textContent = fmtTime(audio.currentTime);
+    dur.textContent = audio.duration ? fmtTime(audio.duration) : '--:--';
+    if (!timeOnly) { playBtn.replaceChildren(icon(audio.paused ? 'play' : 'pause')); playBtn.setAttribute('aria-label', audio.paused ? '再生' : '一時停止'); }
+  };
+  updatePlayerUi();
+  return card;
+}
+function epSummary(ep) {
+  const lang = localStorage.getItem('podstudy.sumLang') || 'ja';
+  const sum = ep.summary || {};
+  const items = (lang === 'en' ? sum.en : sum.ja) || [];
+  return h('div', { class: 'card' },
+    h('div', { class: 'row', style: 'margin-bottom:6px' }, h('h3', { class: 'grow' }, '要約'),
+      h('div', { class: 'seg', role: 'group', 'aria-label': '要約の言語' },
+        h('button', { 'aria-pressed': String(lang === 'ja'), onclick: () => { localStorage.setItem('podstudy.sumLang', 'ja'); rerender(); } }, '日本語'),
+        h('button', { 'aria-pressed': String(lang === 'en'), onclick: () => { localStorage.setItem('podstudy.sumLang', 'en'); rerender(); } }, 'English'))),
+    items.length ? h('ol', { class: 'summary-list', lang: lang }, items.map(s => h('li', null, s))) : h('p', { class: 'muted' }, 'この言語の要約はありません'));
+}
+function epVocab(ep) {
+  const f = viewState.vocabFilter || 'all';
+  const list = vocabOf(ep.id);
+  if (!list.length) return h('div', { class: 'empty' }, h('p', null, '語彙はありません'));
+  const counts = { all: list.length, review: 0, learned: 0, none: 0 };
+  for (const v of list) { const s = (progressOf(v) || {}).status; counts[s === 'review' ? 'review' : s === 'learned' ? 'learned' : 'none']++; }
+  const shown = list.filter(v => { const s = (progressOf(v) || {}).status || null; return f === 'all' || (f === 'none' ? !s : s === f); });
+  const wrap = h('div');
+  wrap.append(h('div', { class: 'filters' }, [['all', 'すべて'], ['review', '要復習'], ['learned', '覚えた'], ['none', '印なし']].map(([k, l]) =>
+    h('button', { 'aria-pressed': String(f === k), onclick: () => { viewState.vocabFilter = k; rerender(); } }, `${l} ${counts[k]}`))));
+  wrap.append(h('div', { class: 'stack' }, shown.map(v => {
+    const p = progressOf(v) || {};
+    const toggle = s => setVocabStatus(v, p.status === s ? null : s).then(() => rerender());
+    return h('div', { class: 'card vocab-card' },
+      h('div', { class: 'row wrap' }, h('span', { class: 'term grow', lang: 'en' }, v.term), v.pos ? h('span', { class: 'chip' }, v.pos) : null, v.level ? h('span', { class: 'chip accent' }, v.level) : null),
+      v.meaning_ja ? h('div', { class: 'meaning' }, v.meaning_ja) : null,
+      v.example_en || v.example_ja ? h('div', { class: 'ex' }, v.example_en ? h('div', { class: 'en', lang: 'en' }, highlight(v.example_en, termPatterns(v.term))) : null, v.example_ja ? h('div', { class: 'ja' }, v.example_ja) : null) : null,
+      (p.correct || p.wrong) ? h('div', { class: 'tiny faint', style: 'margin-top:8px' }, `クイズ：正解 ${p.correct || 0} / 不正解 ${p.wrong || 0}`) : null,
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn small', 'aria-pressed': String(p.status === 'learned'), onclick: () => toggle('learned') }, '✓ 覚えた'),
+        h('button', { class: 'btn small bad-pressed', 'aria-pressed': String(p.status === 'review'), onclick: () => toggle('review') }, '↻ 要復習')));
+  })));
+  return wrap;
+}
+function epTranscript(ep) {
+  const lines = transcriptLines(ep.transcript);
+  if (!lines.length) return h('div', { class: 'card empty' }, h('div', { class: 'big' }, '📝'), h('p', null, h('b', null, '本文はまだありません')), h('p', { class: 'small' }, 'NAS の文字起こし（第2段階）が終わると、ここに表示されます。'));
+  const terms = vocabOf(ep.id).flatMap(v => termPatterns(v.term));
+  const canSeek = player.epId === ep.id || (ep.links && isHttpsUrl(ep.links.audio));
+  return h('div', { class: 'card transcript', lang: 'en' }, lines.map(x => x.t != null
+    ? h('div', { class: 'seg-line' }, h('button', { class: 'ts', disabled: !canSeek, 'aria-label': fmtTime(x.t) + 'から再生', onclick: () => { playEpisode(ep, x.t); rerender(); } }, fmtTime(x.t)), h('div', null, highlight(x.text, terms)))
+    : h('p', null, highlight(x.text, terms))));
+}
+function epComp(ep) {
+  const list = ep.comprehension || [];
+  if (!list.length) return h('div', { class: 'empty' }, h('p', null, '理解チェックはありません'));
+  return h('div', { class: 'stack' }, list.map((c, i) => {
+    const box = h('div', { class: 'card' }, h('div', { class: 'tiny faint' }, `Q${i + 1}`), h('div', { style: 'font-weight:700' }, c.q));
+    const choices = h('div', { class: 'choice-list' });
+    c.choices.forEach((ch, j) => choices.append(h('button', { class: 'choice', onclick: () => {
+      choices.querySelectorAll('button').forEach((b, k) => { b.disabled = true; if (k === c.answer) b.classList.add('correct'); else if (k === j) b.classList.add('wrong'); });
+      if (c.explain) box.append(h('div', { class: 'explain' }, (j === c.answer ? '⭕ 正解　' : '❌ 不正解　') + c.explain));
+    } }, ch)));
+    box.append(choices);
+    return box;
+  }));
+}
+function epDiscussion(ep) {
+  const list = ep.discussion || [];
+  if (!list.length) return h('div', { class: 'empty' }, h('p', null, 'ディスカッションの問いはありません'));
+  return h('div', { class: 'card' }, h('ol', { class: 'list-plain', lang: 'en' }, list.map(d => h('li', null, d))));
+}
+function epMore(ep) {
+  return h('div', { class: 'stack' },
+    h('div', { class: 'card stack' },
+      h('h3', null, 'このエピソードについて'),
+      h('dl', { class: 'kv' },
+        h('dt', null, 'ID'), h('dd', null, ep.id),
+        h('dt', null, '番組'), h('dd', null, ep.show || ''),
+        ep.links && ep.links.episode ? [h('dt', null, 'リンク'), h('dd', null, h('a', { href: ep.links.episode, target: '_blank', rel: 'noopener noreferrer' }, 'Podcastsで開く'))] : null,
+        ep.links && ep.links.transcript ? [h('dt', null, '書き起こし'), h('dd', null, h('a', { href: ep.links.transcript, target: '_blank', rel: 'noopener noreferrer' }, '配信元のページ'))] : null,
+        h('dt', null, 'ファイル名'), h('dd', null, mdFileName(ep)))),
+    h('div', { class: 'card stack' },
+      h('button', { class: 'btn block', onclick: () => downloadText(mdFileName(ep), episodeMarkdown(ep)) }, '⬇︎ Markdownを書き出す'),
+      h('button', { class: 'btn block', onclick: () => askClaude([ep], 'このエピソード') }, '💬 このエピソードについてClaudeに質問'),
+      h('a', { class: 'btn block', href: '#/quiz', onclick: () => { viewState.quizScope = { type: 'episode', value: ep.id }; } }, '✏️ この回でクイズ')),
+    h('button', { class: 'btn block danger', onclick: async () => {
+      if (!(await confirmDialog({ title: 'このエピソードを削除しますか？', body: `「${ep.title}」と語彙を一覧から消します。ほかの端末からも消えます。クイズの記録は残ります。`, ok: '削除する', danger: true }))) return;
+      const ts = nowIso();
+      const changes = [{ table: 'pod_episodes', row: Object.assign({}, ep, { updated_at: ts, deleted_at: ts }) }];
+      for (const v of vocabOf(ep.id)) changes.push({ table: 'pod_vocab', row: Object.assign({}, v, { updated_at: ts, deleted_at: ts }) });
+      changes.forEach(c => delete c.row.k);
+      await commit(changes);
+      toast('削除しました'); go('#/list');
+    } }, 'このエピソードを削除'));
+}
+function askClaude(list, label) {
+  if (!list.length) { toast('対象のエピソードがありません'); return; }
+  const text = questionContext(list, label);
+  copyText(text).then(ok => {
+    if (!ok) { toast('コピーできませんでした'); return; }
+    toast(`${list.length}件のメモをコピーしました。Claudeに貼り付けて質問してください`, { action: { label: 'Claudeを開く', run: openClaude } });
+  });
+}
+
+/* ---------- あとで箱 ---------- */
+function viewInbox() {
+  const list = [...S.inbox.values()].filter(alive).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  const url = h('input', { type: 'url', placeholder: 'https://podcasts.apple.com/…', inputmode: 'url', autocomplete: 'off', 'aria-label': 'エピソードのリンク' });
+  const show = h('input', { type: 'text', placeholder: '番組名（任意）', list: 'show-list', 'aria-label': '番組名' });
+  const add = async e => {
+    e.preventDefault();
+    const u = url.value.trim();
+    if (!isHttpUrl(u)) { toast('http(s) で始まるリンクを入れてください'); return; }
+    if (list.some(i => i.url === u)) { toast('同じリンクがすでにあります'); return; }
+    const ts = nowIso();
+    await commit([{ table: 'pod_inbox', row: { id: uid('ib-'), url: u, show: show.value.trim() || null, status: 'pending', note: null, episode_id: null, created_at: ts, updated_at: ts, deleted_at: null } }]);
+    toast('あとで箱に入れました'); rerender();
+  };
+  const wrap = h('div', { class: 'stack' });
+  wrap.append(h('form', { class: 'card stack', onsubmit: add },
+    h('h3', null, 'リンクを追加'),
+    h('p', { class: 'small muted', style: 'margin:4px 0 0' }, '第2段階でショートカット「あとで教材」ができると、共有ボタンから自動で入ります。'),
+    url, show, h('datalist', { id: 'show-list' }, shows().map(s => h('option', { value: s }))),
+    h('button', { class: 'btn primary block', type: 'submit' }, '追加')));
+  if (!list.length) { wrap.append(h('div', { class: 'empty' }, h('div', { class: 'big' }, '📥'), h('p', null, 'あとで箱は空です'))); return wrap; }
+  wrap.append(h('div', { class: 'section-title' }, `${list.length}件`));
+  for (const it of list) {
+    const st = INBOX_STATUS[it.status] || INBOX_STATUS.pending;
+    const ep = it.episode_id && S.episodes.get(it.episode_id);
+    wrap.append(h('div', { class: 'card' },
+      h('div', { class: 'row' }, h('span', { class: 'chip ' + st.cls }, st.label), it.show ? h('span', { class: 'small muted ellipsis grow' }, it.show) : h('span', { class: 'grow' }), h('span', { class: 'tiny faint nowrap' }, fmtDateTime(it.created_at))),
+      h('div', { class: 'small', style: 'margin-top:8px;overflow-wrap:anywhere' }, h('a', { href: it.url, target: '_blank', rel: 'noopener noreferrer' }, it.url)),
+      it.status === 'needs_review' && it.note ? h('div', { class: 'notice bad', style: 'margin-top:10px' }, '理由：' + it.note) : (it.note ? h('div', { class: 'small muted', style: 'margin-top:6px' }, it.note) : null),
+      h('div', { class: 'row wrap', style: 'margin-top:12px' },
+        it.status === 'imported' && ep && alive(ep) && ep.imported_at
+          ? h('a', { class: 'btn small primary', href: '#/episode/' + encodeURIComponent(ep.id) }, '教材を開く')
+          : h('button', { class: 'btn small primary', onclick: () => handToClaude(it) }, 'Claudeに渡す'),
+        h('span', { class: 'grow' }),
+        h('button', { class: 'btn small danger', onclick: () => deleteInbox(it) }, '削除'))));
+  }
+  return wrap;
+}
+function handToClaude(it) {
+  const ep = it.episode_id && S.episodes.get(it.episode_id);
+  const nas = ep && transcriptLines(ep.transcript).map(x => x.text).join('\n');
+  modal(close => {
+    const ta = h('textarea', { placeholder: 'ここに本文を貼り付け（TEDの公式書き起こしなど）', 'aria-label': '本文', style: 'min-height:200px' });
+    const count = h('div', { class: 'tiny faint' }, '0文字');
+    ta.addEventListener('input', () => { count.textContent = ta.value.trim().length.toLocaleString() + '文字'; });
+    const doCopy = text => {
+      if (!text.trim()) { toast('本文を貼り付けてください'); return; }
+      copyText(claudeMaterialPrompt(it, text)).then(ok => {
+        if (!ok) { toast('コピーできませんでした'); return; }
+        close();
+        toast('指示文と本文をコピーしました。Claudeに貼り付けてください', { action: { label: 'Claudeを開く', run: openClaude } });
+      });
+    };
+    return [
+      h('h2', null, 'Claudeに渡す'),
+      nas
+        ? [h('div', { class: 'notice info' }, '✅ NAS の文字起こし本文があります。指示文と一緒にコピーします。'),
+           h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: close }, 'やめる'), h('button', { class: 'btn primary', onclick: () => doCopy(nas) }, 'コピーする'))]
+        : [h('p', { class: 'small muted', style: 'margin-top:0' }, '本文を貼ると、教材JSONを作る指示文と一緒にコピーします。貼った本文はアプリに保存しません（本文は第2段階で NAS が入れます）。リンクだけでは Claude が内容を想像で作ってしまうため、本文が必要です。'),
+           ta, count,
+           h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: close }, 'やめる'), h('button', { class: 'btn primary', onclick: () => doCopy(ta.value) }, '指示文と一緒にコピー'))],
+    ];
+  });
+}
+async function deleteInbox(it) {
+  if (!(await confirmDialog({ title: 'あとで箱から削除しますか？', body: 'このリンクを、あとで箱から消します。取り込み済みの教材は消えません。', ok: '削除する', danger: true }))) return;
+  const ts = nowIso();
+  const row = Object.assign({}, it, { updated_at: ts, deleted_at: ts }); delete row.k;
+  await commit([{ table: 'pod_inbox', row }]);
+  toast('削除しました'); rerender();
+}
+
+/* ---------- 検索・質問 ---------- */
+function viewSearch() {
+  const q = viewState.q || '';
+  const input = h('input', { type: 'search', value: q, placeholder: 'キーワード（英語・日本語）', 'aria-label': '検索キーワード', enterkeyhint: 'search' });
+  const results = h('div', { class: 'stack' });
+  const renderResults = () => {
+    const terms = norm(viewState.q || '').split(/\s+/).filter(Boolean);
+    results.replaceChildren();
+    if (!terms.length) { results.append(h('p', { class: 'small faint', style: 'margin:8px 4px' }, 'タイトル・要約（英日）・語彙・本文をまとめて探します。電波がなくても使えます。')); return; }
+    const found = searchEpisodes(viewState.q);
+    results.append(h('div', { class: 'section-title' }, `${found.length}件のエピソード`));
+    if (!found.length) results.append(h('div', { class: 'empty' }, h('p', null, '見つかりませんでした')));
+    const rawTerms = (viewState.q || '').split(/\s+/).filter(Boolean);
+    for (const r of found.slice(0, 50)) {
+      const first = r.hits[0];
+      results.append(h('a', { class: 'card ep-card result', href: `#/episode/${encodeURIComponent(r.ep.id)}/${first ? first.tab : 'summary'}` },
+        h('div', { class: 'row' }, h('span', { class: 'chip accent ellipsis' }, r.ep.show || ''), h('span', { class: 'grow' }), h('span', { class: 'tiny faint' }, `${r.hits.length}か所`)),
+        h('div', { class: 'title' }, highlight(r.ep.title, rawTerms)),
+        r.hits.filter(x => x.where !== 'タイトル').slice(0, 3).map(x => h('div', { class: 'snip' }, h('span', { class: 'where' }, x.where), highlight(snippet(x.text, terms), rawTerms)))));
+    }
+  };
+  let t;
+  input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { viewState.q = input.value; renderResults(); askBox.refresh(); }, 150); });
+  renderResults();
+  const askBox = renderAskBox();
+  return h('div', null, h('div', { class: 'stack' }, input, results), askBox);
+}
+function renderAskBox() {
+  const st = viewState.ask || (viewState.ask = { scope: 'all', show: shows()[0] || '', ep: (sortEpisodes(episodes())[0] || {}).id || '', narrow: true });
+  const box = h('div', { class: 'card stack', style: 'margin-top:24px' });
+  const targets = () => {
+    let list = st.scope === 'episode' ? episodes().filter(e => e.id === st.ep) : st.scope === 'show' ? episodes().filter(e => e.show === st.show) : episodes();
+    const label = st.scope === 'episode' ? 'このエピソード' : st.scope === 'show' ? `番組「${st.show}」` : '全エピソード';
+    if (st.scope !== 'episode' && st.narrow && (viewState.q || '').trim()) { const ids = new Set(searchEpisodes(viewState.q).map(r => r.ep.id)); list = list.filter(e => ids.has(e.id)); return { list, label: label + `（「${viewState.q.trim()}」で絞り込み）` }; }
+    return { list, label };
+  };
+  const draw = () => {
+    const { list } = targets();
+    const chars = list.reduce((n, ep) => n + episodeMarkdown(ep).length, 0);
+    box.replaceChildren(
+      h('h3', null, '💬 Claudeに質問'),
+      h('p', { class: 'small muted', style: 'margin:4px 0 0' }, '範囲内のメモ（Markdown）をコピーして Claude アプリを開きます。貼り付けてから質問を書いてください。'),
+      h('div', { class: 'seg', role: 'group', 'aria-label': '質問の範囲' },
+        [['episode', 'このエピソード'], ['show', '番組で絞る'], ['all', '全エピソード']].map(([k, l]) => h('button', { 'aria-pressed': String(st.scope === k), onclick: () => { st.scope = k; draw(); } }, l))),
+      st.scope === 'episode' ? h('select', { 'aria-label': 'エピソード', onchange: e => { st.ep = e.target.value; draw(); } }, sortEpisodes(episodes()).map(e => h('option', { value: e.id, selected: e.id === st.ep }, e.title))) : null,
+      st.scope === 'show' ? h('select', { 'aria-label': '番組', onchange: e => { st.show = e.target.value; draw(); } }, shows().map(s => h('option', { value: s, selected: s === st.show }, s))) : null,
+      st.scope !== 'episode' ? h('label', { class: 'check-row small' }, h('input', { type: 'checkbox', checked: st.narrow, onchange: e => { st.narrow = e.target.checked; draw(); } }), '上の検索キーワードに合う回だけを渡す') : null,
+      h('div', { class: 'small muted' }, `対象 ${list.length}件・約${Math.round(chars / 1000).toLocaleString()}千文字`),
+      chars > 300000 ? h('div', { class: 'notice' }, '量が多いため、Claude に一度に入らないかもしれません。キーワードで絞ってください。') : null,
+      h('button', { class: 'btn primary block', disabled: !list.length, onclick: () => { const t = targets(); askClaude(t.list, t.label); } }, 'コピーしてClaudeを開く'));
+  };
+  box.refresh = draw;
+  if (!episodes().length) { box.replaceChildren(h('h3', null, '💬 Claudeに質問'), h('p', { class: 'small muted' }, 'エピソードを取り込むと使えます。')); box.refresh = () => {}; return box; }
+  draw();
+  return box;
+}
+
+/* ---------- クイズ ---------- */
+let quizRun = null;
+function viewQuiz() {
+  if (quizRun && !quizRun.finished) return quizQuestionView();
+  if (quizRun && quizRun.finished) return quizResultView();
+  return quizSetupView();
+}
+function quizSetupView() {
+  const sc = viewState.quizScope || (viewState.quizScope = { type: 'all', value: null });
+  const types = viewState.quizTypes || (viewState.quizTypes = { meaning: true, term: true, cloze: true, comp: true });
+  if (!episodes().length) return h('div', { class: 'empty' }, h('div', { class: 'big' }, '✏️'), h('p', null, 'エピソードを取り込むとクイズができます'));
+  if (sc.type === 'show' && !shows().includes(sc.value)) sc.value = shows()[0];
+  if (sc.type === 'episode' && !episodes().some(e => e.id === sc.value)) sc.value = (sortEpisodes(episodes())[0] || {}).id;
+  const preview = buildQuiz(sc, types, 10);
+  const reviewCount = scopeVocab({ type: 'review' }).length;
+  const wrap = h('div', { class: 'stack' });
+  wrap.append(h('div', { class: 'card stack' },
+    h('h3', null, '出題範囲'),
+    h('div', { class: 'seg', role: 'group', 'aria-label': '出題範囲', style: 'flex-wrap:wrap' },
+      [['all', '全エピソード'], ['show', '番組別'], ['episode', '1エピソード'], ['review', `要復習 ${reviewCount}`]].map(([k, l]) =>
+        h('button', { 'aria-pressed': String(sc.type === k), onclick: () => { sc.type = k; sc.value = null; rerender(); } }, l))),
+    sc.type === 'show' ? h('select', { 'aria-label': '番組', onchange: e => { sc.value = e.target.value; rerender(); } }, shows().map(s => h('option', { value: s, selected: s === sc.value }, s))) : null,
+    sc.type === 'episode' ? h('select', { 'aria-label': 'エピソード', onchange: e => { sc.value = e.target.value; rerender(); } }, sortEpisodes(episodes()).map(e => h('option', { value: e.id, selected: e.id === sc.value }, e.title))) : null));
+  wrap.append(h('div', { class: 'card' },
+    h('h3', null, '形式'),
+    [['meaning', '意味の4択（英→日）'], ['term', '表現の4択（日→英）'], ['cloze', '例文の穴埋め'], ['comp', '理解チェック（内容の4択）']].map(([k, l]) =>
+      h('label', { class: 'check-row' }, h('input', { type: 'checkbox', checked: types[k], disabled: k === 'comp' && sc.type === 'review', onchange: e => { types[k] = e.target.checked; rerender(); } }), l, k === 'comp' && sc.type === 'review' ? h('span', { class: 'tiny faint' }, '（要復習では出ません）') : null))));
+  wrap.append(h('button', { class: 'btn primary block', disabled: !preview.length, onclick: () => {
+    const qs = buildQuiz(sc, types, 10);
+    quizRun = { scope: Object.assign({}, sc, { label: scopeLabel(sc) }), questions: qs, i: 0, answers: [], picked: null, finished: false, startedAt: nowIso() };
+    rerender({ top: true });
+  } }, preview.length ? `${preview.length}問ではじめる` : '出せる問題がありません'));
+  if (preview.length && preview.length < 10) wrap.append(h('p', { class: 'small faint', style: 'margin:4px' }, '範囲内の問題が10問に足りないため、ある分だけ出します。'));
+  const hist = [...S.quiz.values()].filter(alive).sort((a, b) => String(b.taken_at).localeCompare(String(a.taken_at))).slice(0, 8);
+  if (hist.length) {
+    wrap.append(h('div', { class: 'section-title' }, 'これまでの結果'));
+    wrap.append(h('div', { class: 'card' }, hist.map(r => h('div', { class: 'row', style: 'padding:6px 0;border-bottom:1px solid var(--line)' },
+      h('span', { class: 'small grow ellipsis' }, (r.scope && r.scope.label) || ''), h('span', { class: 'tiny faint nowrap' }, fmtDateTime(r.taken_at)), h('b', { class: 'nowrap' }, `${r.score}/${r.total}`)))));
+  }
+  return wrap;
+}
+function scopeLabel(sc) {
+  if (sc.type === 'show') return '番組：' + sc.value;
+  if (sc.type === 'episode') { const e = S.episodes.get(sc.value); return 'エピソード：' + (e ? e.title : sc.value); }
+  if (sc.type === 'review') return '要復習のみ';
+  return '全エピソード';
+}
+function quizQuestionView() {
+  const run = quizRun, q = run.questions[run.i];
+  const wrap = h('div', { class: 'stack' });
+  wrap.append(h('div', { class: 'row' }, h('span', { class: 'small muted grow' }, `${run.i + 1} / ${run.questions.length}`),
+    h('button', { class: 'btn small', onclick: async () => { if (await confirmDialog({ title: 'クイズをやめますか？', body: 'ここまでの正解・不正解は記録されています。結果の履歴には残りません。', ok: 'やめる' })) { quizRun = null; rerender(); } } }, 'やめる')));
+  wrap.append(h('div', { class: 'quiz-progress' }, h('div', { style: `width:${run.i / run.questions.length * 100}%` })));
+  const card = h('div', { class: 'card' },
+    h('div', { class: 'tiny faint' }, q.label + (q.ep ? '・' + q.ep.title : q.v ? '・' + ((S.episodes.get(q.v.episode_id) || {}).title || '') : '')),
+    h('div', { class: 'quiz-prompt' + (q.long ? ' long' : ''), lang: q.kind === 'meaning' || q.kind === 'cloze' ? 'en' : null }, q.prompt),
+    q.sub ? h('div', { class: 'small muted' }, q.sub) : null);
+  const list = h('div', { class: 'choice-list' });
+  q.choices.forEach((c, j) => list.append(h('button', { class: 'choice', disabled: run.picked != null, lang: q.kind === 'term' || q.kind === 'cloze' ? 'en' : null, onclick: async () => {
+    if (run.picked != null) return;
+    run.picked = j;
+    const ok = j === q.answer;
+    run.answers.push({ q, picked: j, ok });
+    await recordAnswer(q, ok);
+    rerender();
+  } }, c)));
+  if (run.picked != null) {
+    [...list.children].forEach((b, k) => { if (k === q.answer) b.classList.add('correct'); else if (k === run.picked) b.classList.add('wrong'); });
+  }
+  card.append(list);
+  if (run.picked != null) {
+    const ok = run.picked === q.answer;
+    card.append(h('div', { class: 'explain' }, ok ? '⭕ 正解' : '❌ 不正解' + (q.v ? '（要復習にしました）' : ''),
+      q.v ? h('div', { style: 'margin-top:4px' }, h('b', { lang: 'en' }, q.v.term), '：', q.v.meaning_ja || '') : null,
+      q.explain ? h('div', { style: 'margin-top:4px' }, q.explain) : null));
+  }
+  wrap.append(card);
+  if (run.picked != null) wrap.append(h('button', { class: 'btn primary block', onclick: async () => {
+    run.picked = null; run.i++;
+    if (run.i >= run.questions.length) {
+      run.finished = true;
+      const ts = nowIso();
+      await commit([{ table: 'pod_quiz_results', row: { id: uid('qz-'), scope: run.scope, score: run.answers.filter(a => a.ok).length, total: run.answers.length, taken_at: ts, updated_at: ts, deleted_at: null } }]);
+    }
+    rerender({ top: true });
+  } }, run.i + 1 >= run.questions.length ? '結果を見る' : '次へ'));
+  return wrap;
+}
+function quizResultView() {
+  const run = quizRun;
+  const score = run.answers.filter(a => a.ok).length;
+  const wrongVocab = [];
+  const seen = new Set();
+  for (const a of run.answers) if (!a.ok && a.q.v) { const k = a.q.v.episode_id + '|' + a.q.v.vocab_id; if (!seen.has(k)) { seen.add(k); wrongVocab.push(a.q.v); } }
+  const wrongComp = run.answers.filter(a => !a.ok && a.q.kind === 'comp');
+  return h('div', { class: 'stack' },
+    h('div', { class: 'card', style: 'text-align:center;padding:28px 16px' },
+      h('div', { class: 'small muted' }, run.scope.label),
+      h('div', { class: 'score-big', style: 'margin:10px 0 4px' }, `${score}`, h('span', { style: 'font-size:24px;color:var(--text-3)' }, ` / ${run.answers.length}`)),
+      h('div', { class: 'muted' }, score === run.answers.length ? '全問正解！' : `正答率 ${Math.round(score / run.answers.length * 100)}%`)),
+    wrongVocab.length ? h('div', null, h('div', { class: 'section-title' }, `間違えた語彙（要復習にしました）`),
+      h('div', { class: 'card' }, wrongVocab.map(v => h('div', { style: 'padding:8px 0;border-bottom:1px solid var(--line)' }, h('b', { lang: 'en' }, v.term), h('div', { class: 'small muted' }, v.meaning_ja || ''))))) : null,
+    wrongComp.length ? h('div', null, h('div', { class: 'section-title' }, '間違えた理解チェック'),
+      h('div', { class: 'card' }, wrongComp.map(a => h('div', { style: 'padding:8px 0;border-bottom:1px solid var(--line)' }, h('div', { class: 'small' }, a.q.prompt), h('div', { class: 'small', style: 'color:var(--good)' }, '正解：' + a.q.choices[a.q.answer]))))) : null,
+    h('div', { class: 'row' },
+      h('button', { class: 'btn grow', onclick: () => { quizRun = null; rerender({ top: true }); } }, '設定に戻る'),
+      h('button', { class: 'btn primary grow', onclick: () => {
+        const sc = viewState.quizScope, types = viewState.quizTypes;
+        quizRun = { scope: Object.assign({}, sc, { label: scopeLabel(sc) }), questions: buildQuiz(sc, types, 10), i: 0, answers: [], picked: null, finished: false };
+        if (!quizRun.questions.length) quizRun = null;
+        rerender({ top: true });
+      } }, 'もう一度')),
+    scopeVocab({ type: 'review' }).length ? h('button', { class: 'btn block', onclick: () => {
+      viewState.quizScope = { type: 'review', value: null };
+      quizRun = { scope: { type: 'review', label: '要復習のみ' }, questions: buildQuiz({ type: 'review' }, viewState.quizTypes, 10), i: 0, answers: [], picked: null, finished: false };
+      if (!quizRun.questions.length) quizRun = null;
+      rerender({ top: true });
+    } }, '要復習だけで解く') : null);
+}
+
+/* ---------- 取り込み ---------- */
+function viewImport() {
+  const st = viewState.imp || (viewState.imp = { text: '', parsed: null, plan: null, error: null, audio: '', inboxId: '' });
+  const wrap = h('div', { class: 'stack' });
+  if (!st.parsed) {
+    const ta = h('textarea', { placeholder: 'Claude が返した教材JSONを貼り付け', 'aria-label': '教材JSON', style: 'min-height:220px;font-family:ui-monospace,Menlo,monospace;font-size:14px' });
+    ta.value = st.text;
+    ta.addEventListener('input', () => { st.text = ta.value; });
+    const file = h('input', { type: 'file', accept: '.json,application/json,text/plain', class: 'sr-only', id: 'imp-file' });
+    file.addEventListener('change', async () => { const f = file.files[0]; if (!f) return; if (f.size > MAX_JSON_CHARS * 2) { toast('ファイルが大きすぎます'); return; } st.text = await f.text(); check(); });
+    const check = () => {
+      st.error = null;
+      try {
+        const j = extractJson(st.text);
+        const parsed = validateEpisode(j);
+        if (parsed.errors.length) { st.error = parsed.errors; }
+        else { st.parsed = parsed; st.plan = planImport(parsed); st.audio = parsed.row.links.audio || ''; st.inboxId = st.plan.inbox ? st.plan.inbox.id : ''; }
+      } catch (e) { st.error = [e.message]; }
+      rerender({ top: true });
+    };
+    wrap.append(h('div', { class: 'card stack' },
+      h('h3', null, '教材JSONを取り込む'),
+      h('p', { class: 'small muted', style: 'margin:4px 0 0' }, '「あとで箱」の「Claudeに渡す」で作った JSON を貼り付けるか、ファイルを選んでください。'),
+      ta,
+      st.error ? h('div', { class: 'notice bad' }, h('div', null, h('b', null, '取り込めません'), h('ul', { class: 'list-plain small', style: 'margin-top:4px' }, st.error.map(e => h('li', null, e))))) : null,
+      h('div', { class: 'row' },
+        h('label', { class: 'btn', for: 'imp-file' }, 'ファイルを選ぶ'), file,
+        h('button', { class: 'btn primary grow', onclick: check }, '内容を確認'))));
+    return wrap;
+  }
+  const { parsed, plan } = st;
+  const r = parsed.row;
+  const inboxChoices = [...S.inbox.values()].filter(i => alive(i) && (i.status !== 'imported' || i.id === st.inboxId));
+  const audioIn = h('input', { type: 'url', value: st.audio, placeholder: 'https://…mp3（任意）', 'aria-label': '音声URL', oninput: e => { st.audio = e.target.value.trim(); } });
+  wrap.append(h('div', { class: 'card stack' },
+    h('div', { class: 'row' }, h('span', { class: 'chip accent' }, r.show), plan.isOverwrite ? h('span', { class: 'chip warn' }, '上書き') : h('span', { class: 'chip good' }, '新規')),
+    h('h2', null, r.title),
+    h('dl', { class: 'kv' },
+      h('dt', null, 'ID'), h('dd', null, r.id),
+      h('dt', null, '公開日'), h('dd', null, r.published || '—'),
+      h('dt', null, '聴いた日'), h('dd', null, r.listened || '—'),
+      h('dt', null, 'テーマ'), h('dd', null, r.theme || '—'),
+      h('dt', null, '要約'), h('dd', null, `英 ${r.summary.en.length} / 日 ${r.summary.ja.length}`),
+      h('dt', null, '理解チェック'), h('dd', null, `${r.comprehension.length}問`),
+      h('dt', null, 'ファイル名'), h('dd', null, mdFileName(r))),
+    h('div', null, h('div', { class: 'small muted', style: 'margin-bottom:6px' }, `語彙 ${parsed.vocab.length}個`), h('div', { class: 'preview-terms' }, parsed.vocab.map(v => h('span', { class: 'chip', lang: 'en' }, v.term)))),
+    r.summary.ja[0] || r.summary.en[0] ? h('div', { class: 'explain' }, (r.summary.ja[0] || r.summary.en[0]) + ' …') : null));
+  const notes = [...parsed.warnings];
+  if (plan.isOverwrite) notes.unshift('同じIDのエピソードがあります。内容を上書きします（クイズの記録は残ります）。');
+  if (plan.hasTranscript) notes.push('端末にある本文はそのまま残します。');
+  for (const c of plan.changedTerms) notes.push(`語彙 ${c.vocab_id} が「${c.from}」→「${c.to}」に変わるため、この語の成績をリセットします。`);
+  if (plan.removed.length) notes.push(`新しいJSONにない語彙 ${plan.removed.length}個（${plan.removed.map(v => v.term).join('、')}）を外します。`);
+  if (notes.length) wrap.append(h('div', { class: 'notice' }, h('ul', { class: 'list-plain small' }, notes.map(n => h('li', null, n)))));
+  wrap.append(h('div', { class: 'card stack' },
+    h('label', { class: 'field' }, h('span', null, '音声URL（mp3）'), audioIn),
+    h('label', { class: 'field' }, h('span', null, 'あとで箱の項目と結びつける'),
+      h('select', { onchange: e => { st.inboxId = e.target.value; } },
+        h('option', { value: '' }, 'なし'),
+        inboxChoices.map(i => h('option', { value: i.id, selected: i.id === st.inboxId }, `${(INBOX_STATUS[i.status] || {}).label || ''}｜${i.show ? i.show + '｜' : ''}${i.url}`))))));
+  wrap.append(h('div', { class: 'row' },
+    h('button', { class: 'btn grow', onclick: () => { st.parsed = null; st.plan = null; rerender({ top: true }); } }, 'やめる'),
+    h('button', { class: 'btn primary grow', onclick: async () => {
+      if (st.audio && !isHttpsUrl(st.audio)) { toast('音声URLは https で始まるものにしてください'); return; }
+      if (plan.isOverwrite && !(await confirmDialog({ title: '上書きしますか？', body: `「${plan.existing.title}」を新しい内容で置き換えます。本文とクイズの記録は残ります。`, ok: '上書きする' }))) return;
+      const row = await doImport(parsed, planImport(parsed), { audio: st.audio, inboxId: st.inboxId });
+      viewState.imp = null;
+      toast('取り込みました');
+      go('#/episode/' + encodeURIComponent(row.id));
+    } }, plan.isOverwrite ? '上書きして取り込む' : '取り込む')));
+  return wrap;
+}
+
+/* ---------- 設定（アカウント・同期） ---------- */
+function openSettings() {
+  modal(close => {
+    const box = h('div');
+    const draw = async () => {
+      const client = getClient();
+      const last = await metaGet('lastSyncAt');
+      const persisted = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted().catch(() => false) : false;
+      const parts = [h('h2', null, '設定')];
+      parts.push(h('div', { class: 'section-title', style: 'margin-top:0' }, 'アカウント'));
+      if (!client) parts.push(h('div', { class: 'notice' }, 'Supabase の接続設定がありません。'));
+      else if (sync.user) {
+        parts.push(h('div', { class: 'card stack' },
+          h('div', { class: 'small' }, 'ログイン中：', h('b', null, sync.user.email || '')),
+          sync.blocked ? h('div', { class: 'notice bad' }, '端末には別のアカウントのデータがあるため、同期を止めています。このアカウントで使うには、端末のデータを消してください（下の「端末のデータを消す」）。') : null,
+          h('button', { class: 'btn block', onclick: async () => {
+            if (!(await confirmDialog({ title: 'ログアウトしますか？', body: '端末のデータは残ります。未送信の変更は、次に同じアカウントでログインした時に送ります。', ok: 'ログアウト' }))) return;
+            await client.auth.signOut({ scope: 'local' }).catch(() => {}); // この端末の podstudy だけ
+            sync.user = null; refreshSyncPill(); draw();
+          } }, 'ログアウト')));
+      } else {
+        const email = h('input', { type: 'email', autocomplete: 'username', placeholder: 'メールアドレス', 'aria-label': 'メールアドレス' });
+        const pass = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'パスワード', 'aria-label': 'パスワード' });
+        const msg = h('div', { class: 'small', style: 'color:var(--bad)' });
+        parts.push(h('form', { class: 'card stack', onsubmit: async e => {
+          e.preventDefault();
+          if (!navigator.onLine) { msg.textContent = 'オフラインのためログインできません'; return; }
+          msg.textContent = '…';
+          const { data, error } = await client.auth.signInWithPassword({ email: email.value.trim(), password: pass.value });
+          if (error) { msg.textContent = error.message === 'Invalid login credentials' ? 'メールまたはパスワードが違います' : error.message; return; }
+          sync.user = data.user; toast('ログインしました'); refreshSyncPill(); draw(); syncNow();
+        } },
+          h('p', { class: 'small muted', style: 'margin:0' }, 'tangocho と同じアカウントでログインします。ログインしなくても、この端末だけで使えます。'),
+          email, pass, msg, h('button', { class: 'btn primary block', type: 'submit' }, 'ログイン')));
+      }
+      parts.push(h('div', { class: 'section-title' }, '同期'));
+      parts.push(h('div', { class: 'card stack' },
+        h('dl', { class: 'kv' },
+          h('dt', null, '状態'), h('dd', null, $('#sync-label').textContent + (sync.message ? `（${sync.message}）` : '')),
+          h('dt', null, '最後の同期'), h('dd', null, fmtDateTime(last)),
+          h('dt', null, '未送信'), h('dd', null, `${S.outboxCount}件`),
+          h('dt', null, '端末の保存'), h('dd', null, persisted ? '消されにくい設定済み' : '通常')),
+        h('button', { class: 'btn block', disabled: !sync.user || sync.blocked, onclick: async () => { await syncNow({ manual: true }); draw(); } }, '今すぐ同期')));
+      parts.push(h('div', { class: 'section-title' }, 'データ'));
+      parts.push(h('div', { class: 'card stack' },
+        h('button', { class: 'btn block', disabled: !episodes().length, onclick: () => exportAllMarkdown(sortEpisodes(episodes())) }, `全エピソードをMarkdownで書き出す（${episodes().length}件）`),
+        h('button', { class: 'btn block danger', onclick: () => wipeLocal(close) }, '端末のデータを消す')));
+      parts.push(h('p', { class: 'tiny faint', style: 'text-align:center;margin-top:16px' }, `podstudy v${APP_VERSION}`));
+      parts.push(h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: close }, '閉じる')));
+      box.replaceChildren(...parts);
+    };
+    draw();
+    return box;
+  });
+}
+async function wipeLocal(closeSettings) {
+  const pending = S.outboxCount;
+  const ok = await confirmDialog({
+    title: 'この端末のデータを消しますか？',
+    body: (pending ? `⚠️ まだ送っていない変更が ${pending}件あります。消すと元に戻せません。\n` : '') + 'この端末の podstudy のエピソード・語彙・記録をすべて消します。Supabase（クラウド）のデータは消えません。ほかのアプリのデータにも影響しません。',
+    ok: '消す', danger: true,
+  });
+  if (!ok) return;
+  const stores = [...Object.values(TABLES).map(t => t.store), 'outbox', 'meta'];
+  const tx = db.transaction(stores, 'readwrite');
+  stores.forEach(s => tx.objectStore(s).clear());
+  await txDone(tx);
+  await loadAll();
+  sync.blocked = false; sync.state = 'none';
+  closeSettings();
+  toast('端末のデータを消しました');
+  rerender({ top: true });
+  if (sync.user) syncNow();
+}
+
+/* ==================================================================
+   起動
+   ================================================================== */
+async function registerSw() {
+  if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+  try {
+    const reg = await navigator.serviceWorker.register('sw.js');
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController) toast('新しいバージョンを取得しました。次回の起動から反映されます', { action: { label: '今すぐ反映', run: () => location.reload() } });
+    });
+    reg.update().catch(() => {});
+  } catch (e) { console.warn('SW登録に失敗', e); }
+}
+async function main() {
+  try { db = await openDb(); await loadAll(); }
+  catch (e) {
+    $('#view').replaceChildren(h('div', { class: 'empty' }, h('p', null, '端末の保存領域を開けませんでした。'), h('p', { class: 'small' }, String(e && e.message || e))));
+    return;
+  }
+  sync.lastAt = await metaGet('lastSyncAt');
+  const prevVer = localStorage.getItem('podstudy.version');
+  if (prevVer && prevVer !== APP_VERSION) toast(`podstudy を v${APP_VERSION} に更新しました`);
+  localStorage.setItem('podstudy.version', APP_VERSION);
+  window.addEventListener('hashchange', () => rerender());
+  window.addEventListener('scroll', () => $('#topbar').classList.toggle('scrolled', window.scrollY > 4), { passive: true });
+  $('#back-btn').addEventListener('click', () => { if (history.length > 1) history.back(); else go('#/list'); });
+  $('#settings-btn').addEventListener('click', openSettings);
+  $('#sync-pill').addEventListener('click', openSettings);
+  $('#mini-play').addEventListener('click', () => { const ep = S.episodes.get(player.epId); if (!ep) return; audio.paused ? playEpisode(ep) : audio.pause(); });
+  $('#mini-back').addEventListener('click', () => seekBy(-15));
+  $('#mini-close').addEventListener('click', () => { audio.pause(); audio.removeAttribute('src'); audio.load(); player.epId = null; updateMini(); });
+  window.addEventListener('online', () => { refreshSyncPill(); syncNow(); if (route.name === 'episode') rerender(); });
+  window.addEventListener('offline', () => { refreshSyncPill(); if (route.name === 'episode') rerender(); });
+  let lastVisSync = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - lastVisSync > 60000) { lastVisSync = Date.now(); syncNow(); }
+  });
+  rerender();
+  registerSw();
+  await initAuth();
+  syncNow();
+}
+// テストや調べもの用（画面の操作とは無関係）
+window.podstudy = { S, sync, syncNow, applyRemote, validateEpisode, extractJson, planImport, doImport, buildQuiz, episodeMarkdown, mdFileName, searchEpisodes, claudeMaterialPrompt, version: APP_VERSION, ready: null };
+window.podstudy.ready = main();
+</script>
+</body>
+</html>

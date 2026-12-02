@@ -1,0 +1,16 @@
+{
+  "name": "podstudy",
+  "short_name": "podstudy",
+  "description": "英語ポッドキャストの要約・語彙・クイズで復習する学習アプリ",
+  "lang": "ja",
+  "start_url": "./#/list",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f4f0",
+  "theme_color": "#0f766e",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
