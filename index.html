@@ -403,7 +403,7 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
          変更は「データ＋送信待ちキュー」を1回の書き込みで保存し、
          オンライン時に Supabase と同期する。
    ================================================================== */
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const CONFIG = Object.assign({
   supabaseUrl: 'https://disfgytjjflnlowywess.supabase.co',
   // anon キー（公開してよい種類）。データは RLS で本人の行だけに制限している
@@ -969,12 +969,29 @@ function exportAllMarkdown(list) {
   list.forEach((ep, i) => setTimeout(() => downloadText(mdFileName(ep), episodeMarkdown(ep)), i * 300));
 }
 
-/** 教材JSONを作ってもらう指示文（本文と一緒にコピーする） */
+/**
+ * 教材JSONを作ってもらう指示文。
+ * 本文（NAS の文字起こし）があれば一緒に渡す。なければ、Claude に公式の書き起こしページを読んでもらう。
+ */
 function claudeMaterialPrompt(inbox, transcript) {
   const fixedId = inbox.episode_id;
+  const hasText = !!(transcript && transcript.trim());
   return [
-    'あなたは英語学習教材の作成者です。以下のポッドキャスト本文から、学習アプリ「podstudy」に取り込む教材JSONを作ってください。',
+    hasText
+      ? 'あなたは英語学習教材の作成者です。以下のポッドキャスト本文から、学習アプリ「podstudy」に取り込む教材JSONを作ってください。'
+      : 'あなたは英語学習教材の作成者です。次のポッドキャストのエピソードについて、公式の書き起こし（全文）を読んでから、学習アプリ「podstudy」に取り込む教材JSONを作ってください。',
     '',
+    ...(hasText ? [] : [
+      '## エピソード',
+      `- リンク：${inbox.url}`,
+      inbox.show ? `- 番組：${inbox.show}` : null,
+      '',
+      '## 書き起こしの読み方',
+      '- リンクが ted.com のページなら、そのページを読む',
+      '- Apple Podcasts などのリンクなら、まずそのページで番組名とエピソード名を確かめ、公式の書き起こしページを探して読む（TED の番組は https://www.ted.com/podcasts/ の下にある）',
+      '- 書き起こしの全文を読めなかったときは、JSON を作らず「書き起こしを読めませんでした」とだけ答える（内容を推測で作らない）',
+      '',
+    ]),
     '## 出力のルール',
     '- 出力は JSON だけを ```json で囲んで1つ返す（説明文は不要）',
     `- "schema" は "${SCHEMA_ID}"`,
@@ -991,7 +1008,7 @@ function claudeMaterialPrompt(inbox, transcript) {
     '- "comprehension"：内容理解の4択を4〜5問。"q" と "explain" は日本語、"choices" は4つ、"answer" は正解の番号（0始まり）',
     '- "discussion"：英語の問いを3つ',
     '- "transcript" は null（本文は入れない）',
-    '- 本文に書かれていないことは作らない。わからない項目は null にする',
+    '- 書き起こしに書かれていないことは作らない。わからない項目は null にする',
     '',
     '## 形式',
     '```json',
@@ -1005,11 +1022,8 @@ function claudeMaterialPrompt(inbox, transcript) {
       discussion: ['Question?'], transcript: null,
     }, null, 2),
     '```',
-    '',
-    '## 本文',
-    '',
-    transcript.trim(),
-  ].join('\n');
+    ...(hasText ? ['', '## 本文', '', transcript.trim()] : []),
+  ].filter(x => x != null).join('\n');
 }
 function questionContext(list, label) {
   return [
@@ -1266,7 +1280,8 @@ function rerender(opts = {}) {
   $('#page-title').textContent = route.name === 'episode' ? '' : TITLES[route.name];
   updatePlayerUi = () => {};
   const node = ({ list: viewList, episode: viewEpisode, inbox: viewInbox, search: viewSearch, quiz: viewQuiz, import: viewImport })[route.name]();
-  view.replaceChildren(node);
+  const banner = ['list', 'inbox'].includes(route.name) ? handoffBanner() : null;
+  view.replaceChildren(...(banner ? [banner, h('div', { style: 'height:12px' }), node] : [node]));
   if (sameView && !opts.top) window.scrollTo(0, y); else window.scrollTo(0, 0);
   updateMini();
   const pending = [...S.inbox.values()].filter(i => alive(i) && (i.status === 'transcribed' || i.status === 'needs_review')).length;
@@ -1495,37 +1510,70 @@ function viewInbox() {
       h('div', { class: 'row wrap', style: 'margin-top:12px' },
         it.status === 'imported' && ep && alive(ep) && ep.imported_at
           ? h('a', { class: 'btn small primary', href: '#/episode/' + encodeURIComponent(ep.id) }, '教材を開く')
-          : h('button', { class: 'btn small primary', onclick: () => handToClaude(it) }, 'Claudeに渡す'),
+          : h('button', { class: 'btn small primary', onclick: () => handToClaude(it) }, 'Claudeで教材を作る'),
         h('span', { class: 'grow' }),
         h('button', { class: 'btn small danger', onclick: () => deleteInbox(it) }, '削除'))));
   }
   return wrap;
 }
+const HANDOFF_KEY = 'podstudy.handoff';
+const HANDOFF_TTL = 24 * 3600 * 1000;
+/** 「Claudeで教材を作る」：指示文をコピーして Claude を開く（タップ1回） */
 function handToClaude(it) {
   const ep = it.episode_id && S.episodes.get(it.episode_id);
-  const nas = ep && transcriptLines(ep.transcript).map(x => x.text).join('\n');
-  modal(close => {
-    const ta = h('textarea', { placeholder: 'ここに本文を貼り付け（TEDの公式書き起こしなど）', 'aria-label': '本文', style: 'min-height:200px' });
-    const count = h('div', { class: 'tiny faint' }, '0文字');
-    ta.addEventListener('input', () => { count.textContent = ta.value.trim().length.toLocaleString() + '文字'; });
-    const doCopy = text => {
-      if (!text.trim()) { toast('本文を貼り付けてください'); return; }
-      copyText(claudeMaterialPrompt(it, text)).then(ok => {
-        if (!ok) { toast('コピーできませんでした'); return; }
-        close();
-        toast('指示文と本文をコピーしました。Claudeに貼り付けてください', { action: { label: 'Claudeを開く', run: openClaude } });
-      });
-    };
-    return [
-      h('h2', null, 'Claudeに渡す'),
-      nas
-        ? [h('div', { class: 'notice info' }, '✅ NAS の文字起こし本文があります。指示文と一緒にコピーします。'),
-           h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: close }, 'やめる'), h('button', { class: 'btn primary', onclick: () => doCopy(nas) }, 'コピーする'))]
-        : [h('p', { class: 'small muted', style: 'margin-top:0' }, '本文を貼ると、教材JSONを作る指示文と一緒にコピーします。貼った本文はアプリに保存しません（本文は第2段階で NAS が入れます）。リンクだけでは Claude が内容を想像で作ってしまうため、本文が必要です。'),
-           ta, count,
-           h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: close }, 'やめる'), h('button', { class: 'btn primary', onclick: () => doCopy(ta.value) }, 'コピーする'))],
-    ];
-  });
+  const nas = ep ? transcriptLines(ep.transcript).map(x => x.text).join('\n') : '';
+  const text = claudeMaterialPrompt(it, nas);
+  localStorage.setItem(HANDOFF_KEY, JSON.stringify({ inboxId: it.id, at: Date.now() }));
+  // iPhone では、タップの直後に呼ばないとコピーも別アプリを開くのも止められるので、続けて呼ぶ
+  copyText(text).then(ok => { if (!ok) toast('コピーできませんでした。もう一度押してください'); });
+  openClaude();
+  toast('コピーしました。Claudeに貼り付けて送信してください');
+  rerender();
+}
+function pendingHandoff() {
+  try {
+    const h = JSON.parse(localStorage.getItem(HANDOFF_KEY) || 'null');
+    if (!h || Date.now() - h.at > HANDOFF_TTL) return null;
+    const it = S.inbox.get(h.inboxId);
+    if (it && (!alive(it) || it.status === 'imported')) return null;
+    return h;
+  } catch { return null; }
+}
+function clearHandoff() { localStorage.removeItem(HANDOFF_KEY); }
+/** Claude から戻ったときに出す「取り込む」の案内 */
+function handoffBanner() {
+  const hd = pendingHandoff();
+  if (!hd || (viewState.imp && viewState.imp.parsed)) return null;
+  return h('div', { class: 'card stack handoff', style: 'border-color:var(--accent)' },
+    h('div', { class: 'row' },
+      h('b', { class: 'grow' }, 'Claudeの教材をコピーしたら'),
+      h('button', { class: 'icon-btn', 'aria-label': '案内を閉じる', onclick: () => { clearHandoff(); rerender(); } }, '×')),
+    h('div', { class: 'small muted' }, 'Claudeの返事にある教材の「コピー」を押してから、ここを押してください。'),
+    h('button', { class: 'btn primary block', onclick: importFromClipboard }, '📋 取り込む'));
+}
+/** クリップボードの教材を読み、確認画面を出す */
+async function importFromClipboard() {
+  let text = '';
+  try { text = await navigator.clipboard.readText(); }
+  catch { toast('読み取れませんでした。「取り込み」タブに貼り付けてください'); go('#/import'); return; }
+  const st = viewState.imp = { text, parsed: null, plan: null, error: null, audio: '', inboxId: '' };
+  checkImportText(st);
+  go('#/import');
+}
+function checkImportText(st) {
+  st.error = null;
+  try {
+    const j = extractJson(st.text);
+    const parsed = validateEpisode(j);
+    if (parsed.errors.length) { st.error = parsed.errors; return; }
+    st.parsed = parsed; st.plan = planImport(parsed); st.audio = parsed.row.links.audio || '';
+    const hd = pendingHandoff();
+    st.inboxId = st.plan.inbox ? st.plan.inbox.id : (hd && S.inbox.get(hd.inboxId) ? hd.inboxId : '');
+  } catch (e) {
+    st.error = /JSONが見つかりません/.test(e.message)
+      ? ['教材が見つかりません。Claudeの返事にある教材の「コピー」を押してから、もう一度試してください。Claudeが「読めませんでした」と答えたときは、その回は第2段階（自動の文字起こし）までお待ちください。']
+      : [e.message];
+  }
 }
 async function deleteInbox(it) {
   if (!(await confirmDialog({ title: 'あとで箱から削除しますか？', body: 'このリンクを、あとで箱から消します。取り込み済みの教材は消えません。', ok: '削除する', danger: true }))) return;
@@ -1723,19 +1771,11 @@ function viewImport() {
     ta.addEventListener('input', () => { st.text = ta.value; });
     const file = h('input', { type: 'file', accept: '.json,application/json,text/plain', class: 'sr-only', id: 'imp-file' });
     file.addEventListener('change', async () => { const f = file.files[0]; if (!f) return; if (f.size > MAX_JSON_CHARS * 2) { toast('ファイルが大きすぎます'); return; } st.text = await f.text(); check(); });
-    const check = () => {
-      st.error = null;
-      try {
-        const j = extractJson(st.text);
-        const parsed = validateEpisode(j);
-        if (parsed.errors.length) { st.error = parsed.errors; }
-        else { st.parsed = parsed; st.plan = planImport(parsed); st.audio = parsed.row.links.audio || ''; st.inboxId = st.plan.inbox ? st.plan.inbox.id : ''; }
-      } catch (e) { st.error = [e.message]; }
-      rerender({ top: true });
-    };
+    const check = () => { checkImportText(st); rerender({ top: true }); };
+    wrap.append(h('button', { class: 'btn primary block', onclick: importFromClipboard }, '📋 コピーした教材を取り込む'));
     wrap.append(h('div', { class: 'card stack' },
-      h('h3', null, '教材JSONを取り込む'),
-      h('p', { class: 'small muted', style: 'margin:4px 0 0' }, '「あとで箱」の「Claudeに渡す」で作った JSON を貼り付けるか、ファイルを選んでください。'),
+      h('h3', null, 'または貼り付け'),
+      h('p', { class: 'small muted', style: 'margin:4px 0 0' }, 'Claudeが返した教材をここに貼るか、ファイルを選んでください。'),
       ta,
       st.error ? h('div', { class: 'notice bad' }, h('div', null, h('b', null, '取り込めません'), h('ul', { class: 'list-plain small', style: 'margin-top:4px' }, st.error.map(e => h('li', null, e))))) : null,
       h('div', { class: 'row' },
@@ -1779,6 +1819,7 @@ function viewImport() {
       if (plan.isOverwrite && !(await confirmDialog({ title: '上書きしますか？', body: `「${plan.existing.title}」を新しい内容で置き換えます。本文とクイズの記録は残ります。`, ok: '上書きする' }))) return;
       const row = await doImport(parsed, planImport(parsed), { audio: st.audio, inboxId: st.inboxId });
       viewState.imp = null;
+      clearHandoff();
       toast('取り込みました');
       go('#/episode/' + encodeURIComponent(row.id));
     } }, plan.isOverwrite ? '上書きして取り込む' : '取り込む')));
@@ -1896,7 +1937,9 @@ async function main() {
   window.addEventListener('offline', () => { refreshSyncPill(); if (route.name === 'episode') rerender(); });
   let lastVisSync = 0;
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && Date.now() - lastVisSync > 60000) { lastVisSync = Date.now(); syncNow(); }
+    if (document.visibilityState !== 'visible') return;
+    if (pendingHandoff() && ['list', 'inbox'].includes(route.name)) rerender();
+    if (Date.now() - lastVisSync > 60000) { lastVisSync = Date.now(); syncNow(); }
   });
   rerender();
   registerSw();

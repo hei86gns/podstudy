@@ -169,39 +169,67 @@ test('Markdown：ファイル名と中身の形', async ({ page }) => {
   for (const s of ['show: "Test Show / Corner"', '# Favors among friends', '## 要約（English）', '## 要約（日本語）', '### tit-for-tat (noun/adj, B2)', '## 理解チェック', '貸し借り ✅', '## 本文']) expect(r.md).toContain(s);
 });
 
-test('あとで箱：追加 → Claudeに渡す（本文と指示文をコピー）→ 取り込みで「取り込み済み」→ 削除', async ({ page, context, browserName }) => {
-  if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+test('あとで箱：追加 →「Claudeで教材を作る」1回でコピー → 戻って「取り込む」→ 取り込み済み → 削除', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/#/inbox');
-  await page.getByLabel('エピソードのリンク').fill('https://podcasts.example.test/ep/1');
+  await page.getByLabel('エピソードのリンク').fill('https://www.ted.com/podcasts/test-episode');
   await page.getByLabel('番組名').fill('Test Show / Corner');
   await page.getByRole('button', { name: '追加' }).click();
   await expect(page.locator('.chip', { hasText: '未処理' })).toBeVisible();
-  await page.getByRole('button', { name: 'Claudeに渡す' }).click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'コピーする' }).click();
-  await expect(page.getByText('本文を貼り付けてください')).toBeVisible(); // 空ではコピーしない
-  await dialog.getByLabel('本文').fill('Speaker: Today we talk about favors among friends...');
-  await dialog.getByRole('button', { name: 'コピーする' }).click();
-  await expect(page.getByText('指示文と本文をコピーしました')).toBeVisible();
+  // タップ1回：指示文をコピーして Claude を開く（本文を貼る画面は出ない）
+  const popup = page.waitForEvent('popup');
+  await page.getByRole('button', { name: 'Claudeで教材を作る' }).click();
+  await (await popup).close();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   const clip = await page.evaluate(() => navigator.clipboard.readText());
-  expect(clip).toContain('podstudy.episode.v1');
-  expect(clip).toContain('Today we talk about favors');
   const inboxId = await page.evaluate(() => [...window.podstudy.S.inbox.values()][0].id);
+  expect(clip).toContain('podstudy.episode.v1');
+  expect(clip).toContain('https://www.ted.com/podcasts/test-episode');
+  expect(clip).toContain('書き起こしを読めませんでした'); // 読めなければ作らない指示
   expect(clip).toContain(`"inbox_id" は "${inboxId}"`);
-  // 本文は保存しない
-  expect(await page.evaluate(() => JSON.stringify([...window.podstudy.S.inbox.values()]))).not.toContain('Today we talk');
-  // 取り込むと、リンクが一致する項目が「取り込み済み」になる
-  await importEpisode(page, makeEpisode());
+  expect(clip).not.toContain('## 本文');
+  // 戻ると「取り込む」の案内が出る。Claude の返事（```json 付き）をコピーした状態で押す
+  await expect(page.locator('.handoff')).toBeVisible();
+  const ep = makeEpisode({ links: { episode: 'https://podcasts.apple.com/other', audio: null, transcript: null } });
+  await page.evaluate(t => navigator.clipboard.writeText(t), 'できました。\n```json\n' + JSON.stringify(ep) + '\n```');
+  await page.locator('.handoff').getByRole('button', { name: '📋 取り込む' }).click();
+  // 確認画面：リンクが違っても、案内を出した項目と結びつく
+  await expect(page.getByRole('heading', { name: 'Favors among friends' })).toBeVisible();
+  await expect(page.getByLabel('あとで箱の項目と結びつける')).toHaveValue(inboxId);
+  await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await expect(page).toHaveURL(/#\/episode\/test-show-2026-11-30-favors$/);
   await page.goto('/#/inbox');
   await expect(page.locator('.chip', { hasText: '取り込み済み' })).toBeVisible();
+  await expect(page.locator('.handoff')).toHaveCount(0); // 取り込んだら案内は消える
   await expect(page.getByRole('link', { name: '教材を開く' })).toBeVisible();
   // 削除（確認あり）
   await page.getByRole('button', { name: '削除' }).click();
   await page.getByRole('dialog').getByRole('button', { name: '削除する' }).click();
   await expect(page.getByText('あとで箱は空です')).toBeVisible();
-  // 教材は残っている
   await page.goto('/#/list');
   await expect(page.locator('.ep-card')).toHaveCount(1);
+});
+
+test('取り込み：コピーしたものが教材でなければ、分かりやすく伝える', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/#/import');
+  await page.evaluate(() => navigator.clipboard.writeText('書き起こしを読めませんでした'));
+  await page.getByRole('button', { name: '📋 コピーした教材を取り込む' }).click();
+  await expect(page.getByText(/教材が見つかりません/)).toBeVisible();
+});
+
+test('NAS の本文がある回は、本文を指示文に入れる', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const it = { id: 'ib-1', url: 'https://podcasts.example.test/1', show: 'X', episode_id: 'x-2026-01-01-y' };
+    return { with: window.podstudy.claudeMaterialPrompt(it, 'Hello transcript'), without: window.podstudy.claudeMaterialPrompt(it, '') };
+  });
+  expect(r.with).toContain('## 本文');
+  expect(r.with).toContain('Hello transcript');
+  expect(r.with).not.toContain('## 書き起こしの読み方');
+  expect(r.with).toContain('"id" は必ず "x-2026-01-01-y"');
+  expect(r.without).toContain('## 書き起こしの読み方');
+  expect(r.without).not.toContain('undefined');
+  expect(r.without).not.toMatch(/^null$/m); // 空の行が「null」と出ない
 });
 
 test('Claudeに質問：範囲のMarkdownをコピー（キーワードで絞り込み）', async ({ page, context }) => {
