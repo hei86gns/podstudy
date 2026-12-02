@@ -178,10 +178,10 @@ test('あとで箱：追加 → Claudeに渡す（本文と指示文をコピー
   await expect(page.locator('.chip', { hasText: '未処理' })).toBeVisible();
   await page.getByRole('button', { name: 'Claudeに渡す' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: '指示文と一緒にコピー' }).click();
+  await dialog.getByRole('button', { name: 'コピーする' }).click();
   await expect(page.getByText('本文を貼り付けてください')).toBeVisible(); // 空ではコピーしない
   await dialog.getByLabel('本文').fill('Speaker: Today we talk about favors among friends...');
-  await dialog.getByRole('button', { name: '指示文と一緒にコピー' }).click();
+  await dialog.getByRole('button', { name: 'コピーする' }).click();
   await expect(page.getByText('指示文と本文をコピーしました')).toBeVisible();
   const clip = await page.evaluate(() => navigator.clipboard.readText());
   expect(clip).toContain('podstudy.episode.v1');
@@ -218,6 +218,24 @@ test('Claudeに質問：範囲のMarkdownをコピー（キーワードで絞り
   const clip = await page.evaluate(() => navigator.clipboard.readText());
   expect(clip).toContain('# Rainy days');
   expect(clip).not.toContain('# Favors among friends');
+});
+
+test('どの画面にも「null」「undefined」などの文字が出ない', async ({ page }) => {
+  await importEpisode(page, makeEpisode());
+  await importEpisode(page, makeEpisode({ id: 'test-other-2026-11-01-weather', show: 'Weather Hour', title: 'Rainy days' }));
+  const id = 'test-show-2026-11-30-favors';
+  const routes = ['#/list', '#/inbox', '#/search', '#/quiz', '#/import',
+    ...['summary', 'vocab', 'transcript', 'comp', 'discussion', 'more'].map(t => `#/episode/${id}/${t}`)];
+  for (const r of routes) {
+    await page.goto('/' + r);
+    if (r === '#/search') {
+      await page.getByRole('searchbox', { name: '検索キーワード' }).fill('favor');
+      for (const name of ['このエピソード', '番組で絞る', '全エピソード']) { await page.getByRole('button', { name, exact: true }).click(); expect(await page.locator('main').innerText(), r + ' ' + name).not.toMatch(/\b(null|undefined|NaN)\b|\[object/); }
+    }
+    expect(await page.locator('main').innerText(), r).not.toMatch(/\b(null|undefined|NaN)\b|\[object/);
+  }
+  await page.getByRole('button', { name: '設定' }).click();
+  expect(await page.getByRole('dialog').innerText()).not.toMatch(/\b(null|undefined|NaN)\b|\[object/);
 });
 
 test('index.html と sw.js のバージョン番号が一致している', async () => {

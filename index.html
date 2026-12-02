@@ -68,6 +68,7 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; } /* display を指定した部品でも hidden で確実に隠す */
 html, body { margin: 0; padding: 0; }
 body {
   background: var(--bg);
@@ -204,6 +205,9 @@ label.field > span { display: block; margin: 0 2px 6px; font-size: 13px; font-we
   font-size: 14px; font-weight: 600; color: var(--text-2);
 }
 .seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.seg.fill { display: grid; width: 100%; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.seg.fill button { padding: 0 4px; font-size: 13px; white-space: nowrap; }
+.seg.grid2 { display: grid; width: 100%; grid-template-columns: 1fr 1fr; }
 .empty {
   text-align: center; padding: 48px 16px; color: var(--text-2);
 }
@@ -345,7 +349,7 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
   animation: up .2s ease-out;
 }
 .toast button { border: 0; background: transparent; color: inherit; font-weight: 800; text-decoration: underline; padding: 4px; }
-.kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 14px; }
+.kv { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 14px; }
 .kv dt { color: var(--text-2); }
 .kv dd { margin: 0; overflow-wrap: anywhere; }
 .preview-terms { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -1519,7 +1523,7 @@ function handToClaude(it) {
            h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: close }, 'やめる'), h('button', { class: 'btn primary', onclick: () => doCopy(nas) }, 'コピーする'))]
         : [h('p', { class: 'small muted', style: 'margin-top:0' }, '本文を貼ると、教材JSONを作る指示文と一緒にコピーします。貼った本文はアプリに保存しません（本文は第2段階で NAS が入れます）。リンクだけでは Claude が内容を想像で作ってしまうため、本文が必要です。'),
            ta, count,
-           h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: close }, 'やめる'), h('button', { class: 'btn primary', onclick: () => doCopy(ta.value) }, '指示文と一緒にコピー'))],
+           h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: close }, 'やめる'), h('button', { class: 'btn primary', onclick: () => doCopy(ta.value) }, 'コピーする'))],
     ];
   });
 }
@@ -1570,17 +1574,18 @@ function renderAskBox() {
   const draw = () => {
     const { list } = targets();
     const chars = list.reduce((n, ep) => n + episodeMarkdown(ep).length, 0);
-    box.replaceChildren(
+    box.replaceChildren();
+    appendKids(box, [
       h('h3', null, '💬 Claudeに質問'),
       h('p', { class: 'small muted', style: 'margin:4px 0 0' }, '範囲内のメモ（Markdown）をコピーして Claude アプリを開きます。貼り付けてから質問を書いてください。'),
-      h('div', { class: 'seg', role: 'group', 'aria-label': '質問の範囲' },
+      h('div', { class: 'seg fill', role: 'group', 'aria-label': '質問の範囲' },
         [['episode', 'このエピソード'], ['show', '番組で絞る'], ['all', '全エピソード']].map(([k, l]) => h('button', { 'aria-pressed': String(st.scope === k), onclick: () => { st.scope = k; draw(); } }, l))),
       st.scope === 'episode' ? h('select', { 'aria-label': 'エピソード', onchange: e => { st.ep = e.target.value; draw(); } }, sortEpisodes(episodes()).map(e => h('option', { value: e.id, selected: e.id === st.ep }, e.title))) : null,
       st.scope === 'show' ? h('select', { 'aria-label': '番組', onchange: e => { st.show = e.target.value; draw(); } }, shows().map(s => h('option', { value: s, selected: s === st.show }, s))) : null,
       st.scope !== 'episode' ? h('label', { class: 'check-row small' }, h('input', { type: 'checkbox', checked: st.narrow, onchange: e => { st.narrow = e.target.checked; draw(); } }), '上の検索キーワードに合う回だけを渡す') : null,
       h('div', { class: 'small muted' }, `対象 ${list.length}件・約${Math.round(chars / 1000).toLocaleString()}千文字`),
       chars > 300000 ? h('div', { class: 'notice' }, '量が多いため、Claude に一度に入らないかもしれません。キーワードで絞ってください。') : null,
-      h('button', { class: 'btn primary block', disabled: !list.length, onclick: () => { const t = targets(); askClaude(t.list, t.label); } }, 'コピーしてClaudeを開く'));
+      h('button', { class: 'btn primary block', disabled: !list.length, onclick: () => { const t = targets(); askClaude(t.list, t.label); } }, 'コピーしてClaudeを開く')]);
   };
   box.refresh = draw;
   if (!episodes().length) { box.replaceChildren(h('h3', null, '💬 Claudeに質問'), h('p', { class: 'small muted' }, 'エピソードを取り込むと使えます。')); box.refresh = () => {}; return box; }
@@ -1606,7 +1611,7 @@ function quizSetupView() {
   const wrap = h('div', { class: 'stack' });
   wrap.append(h('div', { class: 'card stack' },
     h('h3', null, '出題範囲'),
-    h('div', { class: 'seg', role: 'group', 'aria-label': '出題範囲', style: 'flex-wrap:wrap' },
+    h('div', { class: 'seg grid2', role: 'group', 'aria-label': '出題範囲' },
       [['all', '全エピソード'], ['show', '番組別'], ['episode', '1エピソード'], ['review', `要復習 ${reviewCount}`]].map(([k, l]) =>
         h('button', { 'aria-pressed': String(sc.type === k), onclick: () => { sc.type = k; sc.value = null; rerender(); } }, l))),
     sc.type === 'show' ? h('select', { 'aria-label': '番組', onchange: e => { sc.value = e.target.value; rerender(); } }, shows().map(s => h('option', { value: s, selected: s === sc.value }, s))) : null,
@@ -1825,11 +1830,11 @@ function openSettings() {
         h('button', { class: 'btn block', disabled: !sync.user || sync.blocked, onclick: async () => { await syncNow({ manual: true }); draw(); } }, '今すぐ同期')));
       parts.push(h('div', { class: 'section-title' }, 'データ'));
       parts.push(h('div', { class: 'card stack' },
-        h('button', { class: 'btn block', disabled: !episodes().length, onclick: () => exportAllMarkdown(sortEpisodes(episodes())) }, `全エピソードをMarkdownで書き出す（${episodes().length}件）`),
+        h('button', { class: 'btn block', disabled: !episodes().length, onclick: () => exportAllMarkdown(sortEpisodes(episodes())) }, `Markdownで全件書き出す（${episodes().length}件）`),
         h('button', { class: 'btn block danger', onclick: () => wipeLocal(close) }, '端末のデータを消す')));
       parts.push(h('p', { class: 'tiny faint', style: 'text-align:center;margin-top:16px' }, `podstudy v${APP_VERSION}`));
       parts.push(h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: close }, '閉じる')));
-      box.replaceChildren(...parts);
+      box.replaceChildren(); appendKids(box, parts); // null は飛ばす
     };
     draw();
     return box;

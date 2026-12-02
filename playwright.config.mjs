@@ -13,7 +13,7 @@ export default defineConfig({
   webServer: {
     command: 'node tests/server.mjs',
     url: 'http://localhost:4321/index.html',
-    reuseExistingServer: false,
+    reuseExistingServer: true, // 画面確認用に起動中のサーバーがあれば使う
   },
   projects: [
     { name: 'chromium-iphone', use: { ...devices['Pixel 7'], viewport: { width: 390, height: 844 } } },
