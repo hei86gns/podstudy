@@ -403,7 +403,7 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
          変更は「データ＋送信待ちキュー」を1回の書き込みで保存し、
          オンライン時に Supabase と同期する。
    ================================================================== */
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const CONFIG = Object.assign({
   supabaseUrl: 'https://disfgytjjflnlowywess.supabase.co',
   // anon キー（公開してよい種類）。データは RLS で本人の行だけに制限している
@@ -970,6 +970,21 @@ function exportAllMarkdown(list) {
 }
 
 /**
+ * Apple Podcasts のエピソードのリンクから、TED の書き起こしページのアドレスを推測する。
+ * 例：podcasts.apple.com/jp/podcast/a-favor-in-this-economy/id123?i=456 → ted.com/podcasts/a-favor-in-this-economy
+ * （TED 以外の番組や、日本語のタイトルでは null。Claude には「推測」として渡す）
+ */
+function guessTedTranscriptUrl(url) {
+  try {
+    const u = new URL(url);
+    if (/(^|\.)ted\.com$/.test(u.hostname)) return u.href;
+    if (!/(^|\.)podcasts\.apple\.com$/.test(u.hostname) || !u.searchParams.get('i')) return null;
+    const m = u.pathname.match(/\/podcast\/([^/]+)\/id\d+/);
+    const slug = m ? decodeURIComponent(m[1]).toLowerCase() : '';
+    return /^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug) ? 'https://www.ted.com/podcasts/' + slug : null;
+  } catch { return null; }
+}
+/**
  * 教材JSONを作ってもらう指示文。
  * 本文（NAS の文字起こし）があれば一緒に渡す。なければ、Claude に公式の書き起こしページを読んでもらう。
  */
@@ -987,8 +1002,9 @@ function claudeMaterialPrompt(inbox, transcript) {
       inbox.show ? `- 番組：${inbox.show}` : null,
       '',
       '## 書き起こしの読み方',
+      ...(guessTedTranscriptUrl(inbox.url) ? [`- まず ${guessTedTranscriptUrl(inbox.url)} を開いて読む（TED の書き起こしページの候補）。別のエピソードだった・開けなかった場合は次の方法で探す`] : []),
       '- リンクが ted.com のページなら、そのページを読む',
-      '- Apple Podcasts などのリンクなら、まずそのページで番組名とエピソード名を確かめ、公式の書き起こしページを探して読む（TED の番組は https://www.ted.com/podcasts/ の下にある）',
+      '- Apple Podcasts などのリンクなら、エピソード名で Web 検索して、公式の書き起こしページを探して読む（TED の番組は https://www.ted.com/podcasts/ の下にある）',
       '- 書き起こしの全文を読めなかったときは、JSON を作らず「書き起こしを読めませんでした」とだけ答える（内容を推測で作らない）',
       '',
     ]),
@@ -1485,19 +1501,16 @@ function viewInbox() {
   const show = h('input', { type: 'text', placeholder: '番組名（任意）', list: 'show-list', 'aria-label': '番組名' });
   const add = async e => {
     e.preventDefault();
-    const u = url.value.trim();
-    if (!isHttpUrl(u)) { toast('http(s) で始まるリンクを入れてください'); return; }
-    if (list.some(i => i.url === u)) { toast('同じリンクがすでにあります'); return; }
-    const ts = nowIso();
-    await commit([{ table: 'pod_inbox', row: { id: uid('ib-'), url: u, show: show.value.trim() || null, status: 'pending', note: null, episode_id: null, created_at: ts, updated_at: ts, deleted_at: null } }]);
-    toast('あとで箱に入れました'); rerender();
+    if (await addInboxUrl(url.value, show.value)) rerender();
   };
   const wrap = h('div', { class: 'stack' });
-  wrap.append(h('form', { class: 'card stack', onsubmit: add },
-    h('h3', null, 'リンクを追加'),
-    h('p', { class: 'small muted', style: 'margin:4px 0 0' }, '第2段階でショートカット「あとで教材」ができると、共有ボタンから自動で入ります。'),
-    url, show, h('datalist', { id: 'show-list' }, shows().map(s => h('option', { value: s }))),
-    h('button', { class: 'btn primary block', type: 'submit' }, '追加')));
+  wrap.append(h('button', { class: 'btn primary block', style: 'min-height:56px;font-size:17px', onclick: addInboxFromClipboard }, '📋 コピーしたリンクを追加'));
+  wrap.append(h('p', { class: 'small muted', style: 'margin:6px 4px 0' }, 'Podcastsアプリで「共有」→「リンクをコピー」してから押してください。'));
+  wrap.append(h('details', { class: 'card' },
+    h('summary', { class: 'small muted', style: 'cursor:pointer' }, '手で入力する'),
+    h('form', { class: 'stack', style: 'margin-top:12px', onsubmit: add },
+      url, show, h('datalist', { id: 'show-list' }, shows().map(s => h('option', { value: s }))),
+      h('button', { class: 'btn block', type: 'submit' }, '追加'))));
   if (!list.length) { wrap.append(h('div', { class: 'empty' }, h('div', { class: 'big' }, '📥'), h('p', null, 'あとで箱は空です'))); return wrap; }
   wrap.append(h('div', { class: 'section-title' }, `${list.length}件`));
   for (const it of list) {
@@ -1515,6 +1528,23 @@ function viewInbox() {
         h('button', { class: 'btn small danger', onclick: () => deleteInbox(it) }, '削除'))));
   }
   return wrap;
+}
+/** リンクをあとで箱に入れる。文章の中にリンクが混ざっていても取り出す */
+async function addInboxUrl(text, show) {
+  const m = String(text || '').match(/https?:\/\/[^\s<>"'）」]+/);
+  const u = m ? m[0].replace(/[.,、。)]+$/, '') : '';
+  if (!u || !isHttpUrl(u)) { toast('リンクが見つかりませんでした。Podcastsアプリで「リンクをコピー」してから押してください'); return false; }
+  if ([...S.inbox.values()].some(i => alive(i) && i.url === u)) { toast('このリンクはもう入っています'); return false; }
+  const ts = nowIso();
+  await commit([{ table: 'pod_inbox', row: { id: uid('ib-'), url: u, show: String(show || '').trim() || null, status: 'pending', note: null, episode_id: null, created_at: ts, updated_at: ts, deleted_at: null } }]);
+  toast('あとで箱に入れました');
+  return true;
+}
+async function addInboxFromClipboard() {
+  let text = '';
+  try { text = await navigator.clipboard.readText(); }
+  catch { toast('読み取れませんでした。「手で入力する」から貼り付けてください'); return; }
+  if (await addInboxUrl(text)) rerender();
 }
 const HANDOFF_KEY = 'podstudy.handoff';
 const HANDOFF_TTL = 24 * 3600 * 1000;
@@ -1947,7 +1977,7 @@ async function main() {
   syncNow();
 }
 // テストや調べもの用（画面の操作とは無関係）
-window.podstudy = { S, sync, syncNow, applyRemote, validateEpisode, extractJson, planImport, doImport, buildQuiz, episodeMarkdown, mdFileName, searchEpisodes, claudeMaterialPrompt, version: APP_VERSION, ready: null };
+window.podstudy = { guessTedTranscriptUrl, S, sync, syncNow, applyRemote, validateEpisode, extractJson, planImport, doImport, buildQuiz, episodeMarkdown, mdFileName, searchEpisodes, claudeMaterialPrompt, version: APP_VERSION, ready: null };
 window.podstudy.ready = main();
 </script>
 </body>

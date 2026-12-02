@@ -172,9 +172,10 @@ test('Markdown：ファイル名と中身の形', async ({ page }) => {
 test('あとで箱：追加 →「Claudeで教材を作る」1回でコピー → 戻って「取り込む」→ 取り込み済み → 削除', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/#/inbox');
+  await page.getByText('手で入力する').click();
   await page.getByLabel('エピソードのリンク').fill('https://www.ted.com/podcasts/test-episode');
   await page.getByLabel('番組名').fill('Test Show / Corner');
-  await page.getByRole('button', { name: '追加' }).click();
+  await page.getByRole('button', { name: '追加', exact: true }).click();
   await expect(page.locator('.chip', { hasText: '未処理' })).toBeVisible();
   // タップ1回：指示文をコピーして Claude を開く（本文を貼る画面は出ない）
   const popup = page.waitForEvent('popup');
@@ -210,12 +211,47 @@ test('あとで箱：追加 →「Claudeで教材を作る」1回でコピー �
   await expect(page.locator('.ep-card')).toHaveCount(1);
 });
 
+test('あとで箱：「コピーしたリンクを追加」は押すだけで入る（文章まじりでも可・重複はしない）', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/#/inbox');
+  await page.evaluate(() => navigator.clipboard.writeText('A favor? In this economy? https://podcasts.apple.com/jp/podcast/x/id123?i=456'));
+  await page.getByRole('button', { name: '📋 コピーしたリンクを追加' }).click();
+  await expect(page.getByRole('link', { name: 'https://podcasts.apple.com/jp/podcast/x/id123?i=456' })).toBeVisible();
+  await page.getByRole('button', { name: '📋 コピーしたリンクを追加' }).click();
+  await expect(page.getByText('このリンクはもう入っています')).toBeVisible();
+  await page.evaluate(() => navigator.clipboard.writeText('リンクではない文字'));
+  await page.getByRole('button', { name: '📋 コピーしたリンクを追加' }).click();
+  await expect(page.getByText(/リンクが見つかりませんでした/)).toBeVisible();
+  expect(await page.evaluate(() => [...window.podstudy.S.inbox.values()].length)).toBe(1);
+});
+
 test('取り込み：コピーしたものが教材でなければ、分かりやすく伝える', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/#/import');
   await page.evaluate(() => navigator.clipboard.writeText('書き起こしを読めませんでした'));
   await page.getByRole('button', { name: '📋 コピーした教材を取り込む' }).click();
   await expect(page.getByText(/教材が見つかりません/)).toBeVisible();
+});
+
+test('Apple Podcasts のリンクから TED の書き起こしページを推測して指示文に入れる', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const g = window.podstudy.guessTedTranscriptUrl;
+    const it = { id: 'ib-1', url: 'https://podcasts.apple.com/jp/podcast/a-favor-in-this-economy/id1234567890?i=1000700000000', show: null, episode_id: null };
+    return {
+      apple: g(it.url),
+      ted: g('https://www.ted.com/podcasts/a-favor-in-this-economy'),
+      show: g('https://podcasts.apple.com/jp/podcast/corner-piece/id1234567890'),
+      ja: g('https://podcasts.apple.com/jp/podcast/%E3%83%86%E3%82%B9%E3%83%88/id1?i=2'),
+      other: g('https://example.test/x'),
+      prompt: window.podstudy.claudeMaterialPrompt(it, ''),
+    };
+  });
+  expect(r.apple).toBe('https://www.ted.com/podcasts/a-favor-in-this-economy');
+  expect(r.ted).toBe('https://www.ted.com/podcasts/a-favor-in-this-economy');
+  expect(r.show).toBeNull();   // 番組のページ（?i= がない）は推測しない
+  expect(r.ja).toBeNull();     // 日本語のタイトルは推測しない
+  expect(r.other).toBeNull();
+  expect(r.prompt).toContain('まず https://www.ted.com/podcasts/a-favor-in-this-economy を開いて読む');
 });
 
 test('NAS の本文がある回は、本文を指示文に入れる', async ({ page }) => {

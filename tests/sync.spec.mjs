@@ -29,8 +29,9 @@ for (const m of ['empty', 'null', 'garbage', 'missing', 'error500', 'hang', 'pus
     await page.getByRole('tab', { name: '語彙' }).click();
     await page.locator('.vocab-card').filter({ hasText: 'keep score' }).getByRole('button', { name: '↻ 要復習' }).click();
     await page.goto('/#/inbox');
+    await page.getByText('手で入力する').click();
     await page.getByLabel('エピソードのリンク').fill('https://podcasts.example.test/ep/9');
-    await page.getByRole('button', { name: '追加' }).click();
+    await page.getByRole('button', { name: '追加', exact: true }).click();
     await login(page, ALICE);
     await expect.poll(() => outboxCount(page)).toBe(0);
     const before = await localSnapshot(page);
