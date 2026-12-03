@@ -12,3 +12,5 @@ playwright-report/
 
 # Claude Code のローカル設定
 .claude/
+nas/**/*.tar
+nas/**/models/

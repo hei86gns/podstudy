@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NAS 速度テストの手順</title>
+<style>
+body{margin:0;padding:20px 16px 40px;font-family:-apple-system,"Hiragino Sans",sans-serif;background:#fff;color:#1c1c1e;line-height:1.55}
+.wrap{max-width:560px;margin:0 auto}
+h1{font-size:22px;margin:0 0 6px}
+.lead{font-size:15px;color:#444;margin:0 0 16px}
+.blk{border-radius:14px;overflow:hidden;margin-bottom:6px;border:3px solid var(--c)}
+.hd{background:var(--c);color:#fff;font-size:20px;font-weight:800;padding:10px 16px}
+.hd small{font-size:14px;font-weight:600;opacity:.92;margin-left:8px}
+.step{display:flex;gap:12px;padding:12px 16px;border-top:1px solid #eee;background:#fff}
+.step:first-of-type{border-top:0}
+.no{flex:none;width:32px;height:32px;border-radius:50%;background:var(--c);color:#fff;display:grid;place-items:center;font-weight:800;font-size:16px}
+.where{font-size:14px;color:#555}
+.do{font-size:17px;font-weight:700;margin-top:2px}
+.do code,.where code{background:#f2f2f7;border-radius:6px;padding:1px 6px;font-size:15px}
+.go{text-align:center;font-size:15px;font-weight:700;color:#444;margin:6px 0}
+.mac{--c:#3a3a3c}.fs{--c:#1d4ed8}.cm{--c:#7c3aed}.ok{--c:#15803d}
+.note{margin-top:18px;padding:12px 14px;border-radius:12px;background:#fff7ed;border:2px solid #ea580c;font-size:15px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>NAS 速度テストの手順</h1>
+<p class="lead">日中（NASが動いている時間）に行ってください。所要時間は操作5分＋待ち時間30分〜1時間ほどです。</p>
+
+<div class="blk mac">
+  <div class="hd">Mac の Finder</div>
+  <div class="step"><div class="no">1</div><div><div class="where">開いたフォルダ <code>podstudy/nas/speedtest</code> にある</div><div class="do">2つのファイルを使う<br><code>docker-compose.yml</code> と <code>podstudy-speedtest.tar</code></div></div></div>
+</div>
+<div class="go">▼ ブラウザで NAS（DSM）を開く</div>
+
+<div class="blk fs">
+  <div class="hd">File Station</div>
+  <div class="step"><div class="no">2</div><div><div class="where"><code>AI作成物</code> の中に</div><div class="do">フォルダ <code>podstudy</code> → その中に <code>speedtest</code> を作る</div></div></div>
+  <div class="step"><div class="no">3</div><div><div class="where"><code>speedtest</code> を開いて「アップロード」で</div><div class="do">手順1の2つのファイルを入れる</div></div></div>
+</div>
+<div class="go">▼ Container Manager を開く</div>
+
+<div class="blk cm">
+  <div class="hd">Container Manager<small>左の「イメージ」</small></div>
+  <div class="step"><div class="no">4</div><div><div class="where">上の「追加」→</div><div class="do">「ファイルから追加」→ NAS の <code>speedtest</code> の <code>.tar</code> を選ぶ</div></div></div>
+</div>
+<div class="go">▼ 左の「プロジェクト」</div>
+
+<div class="blk cm">
+  <div class="hd">Container Manager<small>左の「プロジェクト」</small></div>
+  <div class="step"><div class="no">5</div><div><div class="where">「作成」を押して</div><div class="do">プロジェクト名 <code>podstudy-speedtest</code><br>パス <code>AI作成物/podstudy/speedtest</code></div></div></div>
+  <div class="step"><div class="no">6</div><div><div class="where">ソースは</div><div class="do">「既存の docker-compose.yml を使用」→ 次へ → 完了</div></div></div>
+</div>
+<div class="go">▼ 自動で動き出す。30分〜1時間待つ</div>
+
+<div class="blk ok">
+  <div class="hd">File Station</div>
+  <div class="step"><div class="no">7</div><div><div class="where"><code>speedtest</code> フォルダに</div><div class="do"><code>result.txt</code> ができ、最後に「=== 終わり ===」と出ていたら完了</div></div></div>
+  <div class="step"><div class="no">8</div><div><div class="where">中身をコピーして</div><div class="do">Claude Code のチャットに貼る</div></div></div>
+</div>
+
+<div class="note"><b>うまくいかない時</b>：止まった画面のスクリーンショットをそのままチャットに貼ってください。途中で NAS の電源が切れても、もう一度プロジェクトを「開始」すればやり直せます。</div>
+</div>
+</body>
+</html>

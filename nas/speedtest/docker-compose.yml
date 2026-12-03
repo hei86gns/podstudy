@@ -1,0 +1,12 @@
+# Container Manager の「プロジェクト」で使う設定
+services:
+  speedtest:
+    # イメージは Mac で作って podstudy-speedtest.tar として渡す（NAS で組み立てるとメモリ不足のおそれ）
+    # 作り方: docker build --platform linux/amd64 -t podstudy-speedtest:1 . && docker save podstudy-speedtest:1 -o podstudy-speedtest.tar
+    image: podstudy-speedtest:1
+    volumes:
+      - ./:/out            # 結果をこのフォルダに書く
+    environment:
+      - TZ=JST-9           # 日本時間で記録
+    mem_limit: 1200m       # photo-app のメモリを取りすぎない
+    restart: "no"
