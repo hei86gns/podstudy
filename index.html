@@ -1034,6 +1034,7 @@ function claudeMaterialPrompt(inbox, transcript, ep) {
     '- "discussion"：英語の問いを3つ',
     '- "transcript" は null（本文は入れない）',
     '- 書き起こしに書かれていないことは作らない。わからない項目は null にする',
+    ...(hasText ? ['- 本文は音声からの自動の文字起こしなので、聞き間違いがありうる。番組の途中や前後に入る広告（ads・sponsor）の部分は教材に使わない'] : []),
     '',
     '## 形式',
     '```json',

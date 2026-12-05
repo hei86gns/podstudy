@@ -15,3 +15,4 @@ playwright-report/
 nas/**/*.tar
 nas/**/models/
 __pycache__/
+nas/worker/deploy/
