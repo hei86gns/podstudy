@@ -309,3 +309,12 @@ test('index.html と sw.js のバージョン番号が一致している', async
   const v2 = sw.match(/const APP_VERSION = '([^']+)'/)[1];
   expect(v1).toBe(v2);
 });
+
+test('BBC の http の音声URLは https に直して取り込み、再生できる', async ({ page }) => {
+  const http = 'http://open.live.bbc.co.uk/mediaselector/6/redir/version/2.0/mediaset/audio-nondrm-download-rss/proto/http/vpid/p0test.mp3';
+  const ep = makeEpisode({ links: { episode: 'https://podcasts.example.test/ep/1', audio: http, transcript: null } });
+  await importEpisode(page, ep);
+  await expect(page.getByText('https ではないため')).toHaveCount(0);
+  const audio = await page.evaluate(id => window.podstudy.S.episodes.get(id).links.audio, ep.id);
+  expect(audio).toBe('https://open.live.bbc.co.uk/mediaselector/6/redir/version/2.0/mediaset/audio-nondrm-download-rss/proto/https/vpid/p0test.mp3');
+});

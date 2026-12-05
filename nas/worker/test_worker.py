@@ -38,6 +38,12 @@ class T(unittest.TestCase):
         self.assertEqual(w.norm_words('This year’s El Niño!'), ['this', 'years', 'el', 'nino'])
         self.assertEqual(w.norm_words("This year's"), ['this', 'years'])
 
+    def test_secure_audio_url(self):
+        bbc = 'http://open.live.bbc.co.uk/mediaselector/6/redir/version/2.0/mediaset/audio-nondrm-download-rss/proto/http/vpid/p0x.mp3'
+        self.assertEqual(w.secure_audio_url(bbc), 'https://open.live.bbc.co.uk/mediaselector/6/redir/version/2.0/mediaset/audio-nondrm-download-rss/proto/https/vpid/p0x.mp3')
+        self.assertEqual(w.secure_audio_url('https://a.test/x.mp3'), 'https://a.test/x.mp3')
+        self.assertIsNone(w.secure_audio_url(None))
+
     def test_resolve_rejects_non_episode_links(self):
         with self.assertRaises(w.Permanent):
             w.resolve('https://example.com/a.mp3')

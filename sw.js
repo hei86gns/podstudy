@@ -3,7 +3,7 @@
  * Supabase や音声など、外部への通信には手を出さない（そのまま通す）。
  * 公開時は APP_VERSION を index.html と同じ番号に上げること（テストで一致を確認している）。
  */
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.5.2';
 const CACHE_PREFIX = 'podstudy-';
 const CACHE = CACHE_PREFIX + APP_VERSION;
 const ASSETS = [

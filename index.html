@@ -453,7 +453,7 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
          変更は「データ＋送信待ちキュー」を1回の書き込みで保存し、
          オンライン時に Supabase と同期する。
    ================================================================== */
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.5.2';
 const CONFIG = Object.assign({
   supabaseUrl: 'https://disfgytjjflnlowywess.supabase.co',
   // anon キー（公開してよい種類）。データは RLS で本人の行だけに制限している
@@ -852,7 +852,7 @@ function validateEpisode(j) {
   for (const key of ['episode', 'audio', 'transcript']) {
     const v = j.links && j.links[key];
     if (v == null || v === '') { links[key] = null; continue; }
-    if (typeof v === 'string' && isHttpUrl(v)) links[key] = v.trim();
+    if (typeof v === 'string' && isHttpUrl(v)) links[key] = key === 'audio' ? secureAudioUrl(v.trim()) : v.trim();
     else { links[key] = null; warnings.push(`links.${key} が http(s) のURLではないため空にしました`); }
   }
   if (links.audio && !isHttpsUrl(links.audio)) warnings.push('音声URLが https ではないため、アプリでは再生できません');
@@ -913,7 +913,7 @@ async function doImport(parsed, plan, opts) {
   const ts = nowIso();
   const existing = plan.existing;
   const row = Object.assign({}, parsed.row, {
-    links: Object.assign({}, parsed.row.links, { audio: opts.audio || parsed.row.links.audio || (existing && existing.links && existing.links.audio) || null }),
+    links: Object.assign({}, parsed.row.links, { audio: secureAudioUrl(opts.audio) || parsed.row.links.audio || (existing && existing.links && existing.links.audio) || null }),
     imported_at: ts, updated_at: ts, deleted_at: null,
   });
   // 本文は端末にあるものを残す（JSON の transcript は使わない）
@@ -1287,8 +1287,15 @@ async function setVocabStatus(v, status) {
 const audio = new Audio();
 audio.preload = 'none';
 const player = { epId: null, rate: Number(localStorage.getItem('podstudy.rate')) || 1 };
+/** 音声URLを https にする。BBC は http のリンクを配るが、同じ音声が https でも取れる
+ *  （…/proto/http/… を …/proto/https/… にすると、転送先まで https になる） */
+function secureAudioUrl(u) {
+  if (typeof u !== 'string' || !/^http:\/\//i.test(u)) return u;
+  return ('https://' + u.slice(7)).replace(/(\/mediaselector\/.*\/proto\/)http(\/)/, '$1https$2');
+}
+const audioUrlOf = ep => secureAudioUrl(ep && ep.links && ep.links.audio) || null;
 function loadEpisodeAudio(ep) {
-  const url = ep.links && ep.links.audio;
+  const url = audioUrlOf(ep);
   if (player.epId === ep.id) return;
   if (!url || !isHttpsUrl(url)) return;
   if (!audio.paused && player.epId) return; // 別の回を再生中なら勝手に切り替えない
@@ -1447,7 +1454,7 @@ function viewEpisode() {
   return wrap;
 }
 function renderPlayer(ep) {
-  const url = ep.links && ep.links.audio;
+  const url = audioUrlOf(ep);
   if (!url) return h('div', { class: 'card player small muted' }, '🔇 この回は音声URLがありません（Podcastsアプリで聴いてください）');
   if (!isHttpsUrl(url)) return h('div', { class: 'card player small muted' }, '🔇 音声URLが https ではないため再生できません');
   const mine = player.epId === ep.id;
@@ -1523,7 +1530,7 @@ function epTranscript(ep) {
   const lines = transcriptLines(ep.transcript);
   if (!lines.length) return h('div', { class: 'card empty' }, h('div', { class: 'big' }, '📝'), h('p', null, h('b', null, '本文はまだありません')), h('p', { class: 'small' }, 'NAS の文字起こし（第2段階）が終わると、ここに表示されます。'));
   const terms = vocabOf(ep.id).flatMap(v => termPatterns(v.term));
-  const canSeek = player.epId === ep.id || (ep.links && isHttpsUrl(ep.links.audio));
+  const canSeek = player.epId === ep.id || isHttpsUrl(audioUrlOf(ep));
   const segs = [];
   const card = h('div', { class: 'card transcript', lang: 'en' }, lines.map(x => {
     if (x.t == null) return h('p', null, highlight(x.text, terms));
@@ -1982,6 +1989,7 @@ function viewImport() {
   wrap.append(h('div', { class: 'row' },
     h('button', { class: 'btn grow', onclick: () => { st.parsed = null; st.plan = null; rerender({ top: true }); } }, 'やめる'),
     h('button', { class: 'btn primary grow', onclick: async () => {
+      st.audio = secureAudioUrl(st.audio);
       if (st.audio && !isHttpsUrl(st.audio)) { toast('音声URLは https で始まるものにしてください'); return; }
       if (plan.isOverwrite && !(await confirmDialog({ title: '上書きしますか？', body: `「${plan.existing.title}」を新しい内容で置き換えます。本文とクイズの記録は残ります。`, ok: '上書きする' }))) return;
       const row = await doImport(parsed, planImport(parsed), { audio: st.audio, inboxId: st.inboxId });

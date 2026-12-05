@@ -131,6 +131,13 @@ class Supabase:
 APPLE_RE = re.compile(r'^https?://podcasts\.apple\.com/(?:([a-z]{2})/)?podcast/[^/]*/id(\d+)', re.I)
 
 
+def secure_audio_url(url):
+    """アプリは https の音声しか再生できない。BBC の http リンクは同じ音声を https でも配っている"""
+    if not url or not url.lower().startswith('http://'):
+        return url
+    return re.sub(r'(/mediaselector/.*/proto/)http(/)', r'\1https\2', 'https://' + url[7:])
+
+
 def parse_apple(url):
     """Apple Podcasts のリンク → (国, 番組ID, 回ID)。回のリンクでなければ None"""
     m = APPLE_RE.match(url or '')
@@ -329,7 +336,7 @@ def process(sb, item):
         raise Permanent('音声から文字を起こせませんでした（無音・英語以外の可能性）')
     episode = {'id': meta['id'], 'show': meta['show'], 'title': meta['title'], 'published': meta['published'],
                'duration_min': meta.get('duration_min') or round(total / 60),
-               'links': {'episode': meta.get('episode_url') or item['url'], 'audio': meta['audio']}}
+               'links': {'episode': meta.get('episode_url') or item['url'], 'audio': secure_audio_url(meta['audio'])}}
     stored = sb.rpc('pod_nas_store', {'p_inbox_id': iid, 'p_episode': episode, 'p_transcript': lines})
     write_transcript_text(meta, lines)
     shutil.rmtree(work, ignore_errors=True)
