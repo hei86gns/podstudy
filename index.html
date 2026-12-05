@@ -239,21 +239,26 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
 
 /* ---------- 学習画面 ---------- */
 .ep-head .show { font-size: 13px; font-weight: 700; color: var(--accent); }
-.player { padding: 14px 16px; }
-.player .controls { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 10px; }
+.player { padding: 10px 14px; }
+.player .controls { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 4px; }
 .player .play {
-  width: 56px; height: 56px; border-radius: 50%; border: 0;
+  width: 48px; height: 48px; border-radius: 50%; border: 0;
   background: var(--accent); color: var(--accent-ink); display: grid; place-items: center;
 }
 .player .play svg { width: 26px; height: 26px; }
-.player .skip { width: 48px; height: 48px; border-radius: 50%; border: 0; background: var(--surface-2); display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+.player .skip { width: 42px; height: 42px; border-radius: 50%; border: 0; background: var(--surface-2); display: grid; place-items: center; font-size: 12px; font-weight: 700; }
 .player input[type="range"] { width: 100%; accent-color: var(--accent); }
 .player .times { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .player select { width: auto; min-height: 36px; padding: 4px 8px; font-size: 14px; }
-.subtabs {
+/* プレーヤーとタブは、下にスクロールしても上部に残す */
+.ep-dock {
   position: sticky; top: calc(var(--safe-t) + 56px); z-index: 10;
-  display: flex; gap: 4px; overflow-x: auto; margin: 16px -16px 12px; padding: 6px 16px;
-  background: var(--bg); scrollbar-width: none;
+  margin: 0 -16px 12px; padding: 4px 16px 0; background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.subtabs {
+  display: flex; gap: 4px; overflow-x: auto; margin: 6px -16px 0; padding: 6px 16px;
+  scrollbar-width: none;
 }
 .subtabs::-webkit-scrollbar { display: none; }
 .subtabs button {
@@ -277,7 +282,20 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
 .vocab-card .actions { display: flex; gap: 8px; margin-top: 12px; }
 .vocab-card .actions .btn { flex: 1; }
 .transcript p { margin: 0 0 12px; }
-.transcript .seg-line { display: flex; gap: 10px; padding: 6px 0; }
+.transcript .seg-line { display: flex; gap: 10px; padding: 6px 8px; margin: 0 -8px; border-radius: 10px; transition: background .2s; }
+.transcript .seg-line.now { background: var(--accent-soft); }
+/* 本文の「上へ」「今の場所へ」ボタン */
+.ep-fabs {
+  position: fixed; z-index: 24; right: max(16px, calc(50% - 372px));
+  bottom: calc(var(--tabbar-h) + var(--safe-b) + 12px);
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+}
+.ep-fabs button {
+  min-height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--text); font-size: 14px; font-weight: 700;
+  box-shadow: 0 6px 20px rgba(0,0,0,.16);
+}
+.ep-fabs button.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 .transcript .ts {
   flex: none; min-width: 52px; height: 26px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--surface); font-size: 12px; color: var(--accent); font-variant-numeric: tabular-nums;
@@ -403,7 +421,7 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
          変更は「データ＋送信待ちキュー」を1回の書き込みで保存し、
          オンライン時に Supabase と同期する。
    ================================================================== */
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const CONFIG = Object.assign({
   supabaseUrl: 'https://disfgytjjflnlowywess.supabase.co',
   // anon キー（公開してよい種類）。データは RLS で本人の行だけに制限している
@@ -1274,8 +1292,13 @@ function updateMini() {
   btn.setAttribute('aria-label', audio.paused ? '再生' : '一時停止');
 }
 ['play', 'pause', 'ended', 'loadedmetadata', 'emptied'].forEach(ev => audio.addEventListener(ev, () => { updateMini(); updatePlayerUi(); }));
-audio.addEventListener('timeupdate', () => updatePlayerUi(true));
+audio.addEventListener('timeupdate', () => { updatePlayerUi(true); onTranscriptTime(); });
+audio.addEventListener('seeked', () => onTranscriptTime());
 let updatePlayerUi = () => {};
+let onTranscriptTime = () => {}; // 本文タブを開いている間だけ、今の行を追いかける
+let updateFabs = () => {};       // 「上へ」「今の場所へ」ボタンの表示
+/** 本文の自動スクロール。指で動かしたら止め、「今の場所へ」で再開する */
+const tsync = { key: null, follow: true };
 
 /* ==================================================================
    画面（ルーター）
@@ -1305,10 +1328,15 @@ function rerender(opts = {}) {
   $('#back-btn').hidden = route.name !== 'episode';
   $('#page-title').textContent = route.name === 'episode' ? '' : TITLES[route.name];
   updatePlayerUi = () => {};
+  onTranscriptTime = () => {};
+  updateFabs = () => {};
+  if (!sameView || prev.tab !== route.tab) tsync.key = null; // 本文タブを開き直したら、今の場所から始める
   const node = ({ list: viewList, episode: viewEpisode, inbox: viewInbox, search: viewSearch, quiz: viewQuiz, import: viewImport })[route.name]();
   const banner = ['list', 'inbox'].includes(route.name) ? handoffBanner() : null;
   view.replaceChildren(...(banner ? [banner, h('div', { style: 'height:12px' }), node] : [node]));
   if (sameView && !opts.top) window.scrollTo(0, y); else window.scrollTo(0, 0);
+  onTranscriptTime({ initial: true });
+  updateFabs();
   updateMini();
   const pending = [...S.inbox.values()].filter(i => alive(i) && (i.status === 'transcribed' || i.status === 'needs_review')).length;
   const badge = $('#inbox-badge'); badge.hidden = !pending; badge.textContent = pending;
@@ -1362,12 +1390,21 @@ function viewEpisode() {
       ep.listened ? h('span', null, '聴いた日 ' + fmtDate(ep.listened)) : null,
       ep.duration_min ? h('span', null, '約' + ep.duration_min + '分') : null,
       ep.theme ? h('span', { class: 'chip' }, ep.theme) : null)));
-  wrap.append(renderPlayer(ep));
   const tabs = [['summary', '要約'], ['vocab', '語彙'], ['transcript', '本文'], ['comp', '理解チェック'], ['discussion', 'ディスカッション'], ['more', 'その他']];
-  wrap.append(h('div', { class: 'subtabs', role: 'tablist' }, tabs.map(([k, l]) =>
-    h('button', { role: 'tab', 'aria-selected': String(route.tab === k), onclick: () => go(`#/episode/${encodeURIComponent(ep.id)}/${k}`) }, l))));
+  wrap.append(h('div', { class: 'ep-dock' }, renderPlayer(ep),
+    h('div', { class: 'subtabs', role: 'tablist' }, tabs.map(([k, l]) =>
+      h('button', { role: 'tab', 'aria-selected': String(route.tab === k), onclick: () => go(`#/episode/${encodeURIComponent(ep.id)}/${k}`) }, l)))));
   const body = ({ summary: epSummary, vocab: epVocab, transcript: epTranscript, comp: epComp, discussion: epDiscussion, more: epMore }[route.tab] || epSummary)(ep);
   wrap.append(body);
+  // 長い画面で使う「上へ」「今の場所へ」
+  const toNow = h('button', { class: 'primary', hidden: true, onclick: () => { tsync.follow = true; onTranscriptTime({ jump: true }); updateFabs(); } }, '▶ 今の場所へ');
+  const toTop = h('button', { hidden: true, 'aria-label': 'いちばん上へ', onclick: () => { tsync.follow = false; window.scrollTo({ top: 0, behavior: 'smooth' }); updateFabs(); } }, '↑ 上へ');
+  wrap.append(h('div', { class: 'ep-fabs' }, toNow, toTop));
+  updateFabs = () => {
+    const playingHere = player.epId === ep.id && (!audio.paused || audio.currentTime > 0);
+    toNow.hidden = !(route.tab === 'transcript' && playingHere && !tsync.follow && transcriptLines(ep.transcript).length);
+    toTop.hidden = window.scrollY < 600;
+  };
   return wrap;
 }
 function renderPlayer(ep) {
@@ -1448,9 +1485,44 @@ function epTranscript(ep) {
   if (!lines.length) return h('div', { class: 'card empty' }, h('div', { class: 'big' }, '📝'), h('p', null, h('b', null, '本文はまだありません')), h('p', { class: 'small' }, 'NAS の文字起こし（第2段階）が終わると、ここに表示されます。'));
   const terms = vocabOf(ep.id).flatMap(v => termPatterns(v.term));
   const canSeek = player.epId === ep.id || (ep.links && isHttpsUrl(ep.links.audio));
-  return h('div', { class: 'card transcript', lang: 'en' }, lines.map(x => x.t != null
-    ? h('div', { class: 'seg-line' }, h('button', { class: 'ts', disabled: !canSeek, 'aria-label': fmtTime(x.t) + 'から再生', onclick: () => { playEpisode(ep, x.t); rerender(); } }, fmtTime(x.t)), h('div', null, highlight(x.text, terms)))
-    : h('p', null, highlight(x.text, terms))));
+  const segs = [];
+  const card = h('div', { class: 'card transcript', lang: 'en' }, lines.map(x => {
+    if (x.t == null) return h('p', null, highlight(x.text, terms));
+    const el = h('div', { class: 'seg-line' }, h('button', { class: 'ts', disabled: !canSeek, 'aria-label': fmtTime(x.t) + 'から再生', onclick: () => { tsync.follow = true; playEpisode(ep, x.t); rerender(); } }, fmtTime(x.t)), h('div', null, highlight(x.text, terms)));
+    segs.push({ t: x.t, el });
+    return el;
+  }));
+  // 別の回から来たとき・タブを開き直したときは、自動スクロールを入れ直す
+  const key = ep.id;
+  const fresh = tsync.key !== key;
+  if (fresh) { tsync.key = key; tsync.follow = true; }
+  let cur = null;
+  onTranscriptTime = (o = {}) => {
+    if (player.epId !== ep.id || !segs.length) return;
+    // 今の時刻より前で、いちばん後ろの行
+    let lo = 0, hi = segs.length - 1, i = -1;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (segs[m].t <= audio.currentTime + 0.25) { i = m; lo = m + 1; } else hi = m - 1; }
+    const next = i >= 0 ? segs[i].el : null;
+    const changed = next !== cur;
+    if (changed) { if (cur) cur.classList.remove('now'); if (next) next.classList.add('now'); cur = next; }
+    const moved = audio.currentTime > 0;
+    if (cur && tsync.follow && moved && (o.jump || (o.initial ? fresh : changed))) scrollLineIntoView(cur, !o.initial);
+    updateFabs();
+  };
+  return card;
+}
+/** 今の行を、上に残るプレーヤーのすぐ下（画面の上から3分の1くらい）に合わせる */
+function scrollLineIntoView(el, smooth) {
+  const dock = document.querySelector('.ep-dock');
+  const top = dock ? dock.getBoundingClientRect().bottom : 0;
+  const y = window.scrollY + el.getBoundingClientRect().top - top - (window.innerHeight - top) * 0.25;
+  window.scrollTo({ top: Math.max(0, y), behavior: smooth ? 'smooth' : 'auto' });
+}
+/** 指やマウスで本文を動かしたら、自動スクロールを止める */
+function stopFollowByUser() {
+  if (route.name !== 'episode' || route.tab !== 'transcript' || !tsync.follow) return;
+  tsync.follow = false;
+  updateFabs();
 }
 function epComp(ep) {
   const list = ep.comprehension || [];
@@ -1966,7 +2038,9 @@ async function main() {
   if (prevVer && prevVer !== APP_VERSION) toast(`podstudy を v${APP_VERSION} に更新しました`);
   localStorage.setItem('podstudy.version', APP_VERSION);
   window.addEventListener('hashchange', () => rerender());
-  window.addEventListener('scroll', () => $('#topbar').classList.toggle('scrolled', window.scrollY > 4), { passive: true });
+  window.addEventListener('scroll', () => { $('#topbar').classList.toggle('scrolled', window.scrollY > 4); updateFabs(); }, { passive: true });
+  window.addEventListener('touchmove', stopFollowByUser, { passive: true });
+  window.addEventListener('wheel', stopFollowByUser, { passive: true });
   $('#back-btn').addEventListener('click', () => { if (history.length > 1) history.back(); else go('#/list'); });
   $('#settings-btn').addEventListener('click', openSettings);
   $('#sync-pill').addEventListener('click', openSettings);
