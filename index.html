@@ -403,7 +403,7 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
          変更は「データ＋送信待ちキュー」を1回の書き込みで保存し、
          オンライン時に Supabase と同期する。
    ================================================================== */
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const CONFIG = Object.assign({
   supabaseUrl: 'https://disfgytjjflnlowywess.supabase.co',
   // anon キー（公開してよい種類）。データは RLS で本人の行だけに制限している
@@ -988,14 +988,23 @@ function guessTedTranscriptUrl(url) {
  * 教材JSONを作ってもらう指示文。
  * 本文（NAS の文字起こし）があれば一緒に渡す。なければ、Claude に公式の書き起こしページを読んでもらう。
  */
-function claudeMaterialPrompt(inbox, transcript) {
+function claudeMaterialPrompt(inbox, transcript, ep) {
   const fixedId = inbox.episode_id;
   const hasText = !!(transcript && transcript.trim());
+  // NAS が特定した回の情報（番組名・タイトル・公開日・音声）。分かっている値は Claude に推測させない
+  const known = ep ? [
+    ep.show ? `- 番組（show）：${ep.show}` : null,
+    ep.title ? `- タイトル（title）：${ep.title}` : null,
+    ep.published ? `- 公開日（published）：${ep.published}` : null,
+    ep.duration_min ? `- 長さ（duration_min）：${ep.duration_min}` : null,
+    ep.links && ep.links.audio ? `- 音声（links.audio）：${ep.links.audio}` : null,
+  ].filter(Boolean) : [];
   return [
     hasText
       ? 'あなたは英語学習教材の作成者です。以下のポッドキャスト本文から、学習アプリ「podstudy」に取り込む教材JSONを作ってください。'
       : 'あなたは英語学習教材の作成者です。次のポッドキャストのエピソードについて、公式の書き起こし（全文）を読んでから、学習アプリ「podstudy」に取り込む教材JSONを作ってください。',
     '',
+    ...(known.length ? ['## エピソード情報（この値をそのまま使う）', ...known, ''] : []),
     ...(hasText ? [] : [
       '## エピソード',
       `- リンク：${inbox.url}`,
@@ -1552,7 +1561,7 @@ const HANDOFF_TTL = 24 * 3600 * 1000;
 function handToClaude(it) {
   const ep = it.episode_id && S.episodes.get(it.episode_id);
   const nas = ep ? transcriptLines(ep.transcript).map(x => x.text).join('\n') : '';
-  const text = claudeMaterialPrompt(it, nas);
+  const text = claudeMaterialPrompt(it, nas, ep && alive(ep) ? ep : null);
   localStorage.setItem(HANDOFF_KEY, JSON.stringify({ inboxId: it.id, at: Date.now() }));
   // iPhone では、タップの直後に呼ばないとコピーも別アプリを開くのも止められるので、続けて呼ぶ
   copyText(text).then(ok => { if (!ok) toast('コピーできませんでした。もう一度押してください'); });

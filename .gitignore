@@ -14,3 +14,4 @@ playwright-report/
 .claude/
 nas/**/*.tar
 nas/**/models/
+__pycache__/

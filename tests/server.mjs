@@ -112,6 +112,35 @@ async function handleSb(req, res, url) {
       if (mode === 'missing') return send(res, 200, { server_time: serverNow() }); // 一部が欠けた返事
       return send(res, 200, pull(userId, body.p_since));
     }
+    // ---- 第2段階：NAS の関数（schema.sql の pod_nas_* と同じ規則） ----
+    if (fn === 'pod_nas_list') {
+      const list = [...db.pod_inbox.values()].filter(r => r.user_id === userId && r.status === 'pending' && !r.deleted_at)
+        .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+        .map(r => ({ id: r.id, url: r.url, show: r.show ?? null, note: r.note ?? null }));
+      return send(res, 200, list);
+    }
+    if (fn === 'pod_nas_note') {
+      if (!['pending', 'needs_review'].includes(body.p_status)) return send(res, 400, { message: 'bad status' });
+      const r = db.pod_inbox.get(userId + '|' + body.p_inbox_id);
+      if (!r || r.deleted_at || !['pending', 'needs_review'].includes(r.status)) return send(res, 200, false);
+      Object.assign(r, { status: body.p_status, note: body.p_note, updated_at: serverNow(), synced_at: serverNow() });
+      return send(res, 200, true);
+    }
+    if (fn === 'pod_nas_store') {
+      const ep = body.p_episode || {}, tr = body.p_transcript;
+      if (!Array.isArray(tr) || !tr.length) return send(res, 400, { message: 'transcript must be a non-empty array' });
+      if (!/^[a-z0-9][a-z0-9-]{2,120}$/.test(ep.id || '')) return send(res, 400, { message: 'check constraint' });
+      const ib = db.pod_inbox.get(userId + '|' + body.p_inbox_id);
+      if (!ib || ib.deleted_at) return send(res, 200, false);
+      const k = userId + '|' + ep.id, now = serverNow(), cur = db.pod_episodes.get(k);
+      if (cur) Object.assign(cur, { transcript: tr, transcript_updated_at: now, synced_at: now });
+      else db.pod_episodes.set(k, { user_id: userId, id: ep.id, show: ep.show ?? null, title: ep.title ?? null, published: ep.published ?? null, listened: null,
+        duration_min: ep.duration_min ?? null, theme: null, file_slug: null, links: ep.links || {}, summary: { en: [], ja: [] }, comprehension: [], discussion: [],
+        transcript: tr, transcript_updated_at: now, imported_at: null, updated_at: now, synced_at: now, deleted_at: null });
+      if (!['pending', 'needs_review'].includes(ib.status)) return send(res, 200, false);
+      Object.assign(ib, { status: 'transcribed', episode_id: ep.id, note: null, show: ib.show ?? ep.show ?? null, updated_at: now, synced_at: serverNow() });
+      return send(res, 200, true);
+    }
     return send(res, 404, { message: 'no such function' });
   }
   return send(res, 404, { message: 'not mocked: ' + path });
@@ -140,7 +169,7 @@ http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/__mock/')) return await handleMock(req, res, url);
     let p = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, '');
     if (p.endsWith('/')) p += 'index.html';
-    if (/^\/(node_modules|tests|scripts|supabase|\.git)\b/.test(p) || /REQUIREMENTS/.test(p)) return send(res, 404, 'not found');
+    if (/^\/(node_modules|tests|scripts|supabase|nas|\.git)\b/.test(p) || /REQUIREMENTS/.test(p)) return send(res, 404, 'not found');
     const file = join(ROOT, p);
     if (!file.startsWith(ROOT)) return send(res, 403, 'forbidden');
     const data = await readFile(file);

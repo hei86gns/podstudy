@@ -277,3 +277,85 @@ revoke all on function public.pod_push(jsonb) from public, anon;
 revoke all on function public.pod_pull(timestamptz) from public, anon;
 grant execute on function public.pod_push(jsonb) to authenticated;
 grant execute on function public.pod_pull(timestamptz) to authenticated;
+
+-- =====================================================================
+-- 第2段階：NAS の文字起こし処理が使う関数（2026-12-05 追加）
+-- NAS は本人のアカウントでログインして呼ぶ。security invoker なので RLS がそのまま効き、
+-- 本人の行しか読めず・書けない（管理者の鍵は使わない）。
+-- =====================================================================
+
+-- 未処理（pending）のあとで箱を古い順に返す
+create or replace function public.pod_nas_list()
+returns jsonb
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', t.id, 'url', t.url, 'show', t.show, 'note', t.note) order by t.created_at), '[]'::jsonb)
+  from pod_inbox t
+  where t.user_id = auth.uid() and t.status = 'pending' and t.deleted_at is null
+$$;
+
+-- 進み具合のメモ（note）と状態を書く。削除済み・取り込み済みの行には触らない
+create or replace function public.pod_nas_note(p_inbox_id text, p_status text, p_note text)
+returns boolean
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare n integer;
+begin
+  if auth.uid() is null then raise exception 'not authenticated' using errcode = '28000'; end if;
+  if p_status not in ('pending', 'needs_review') then raise exception 'bad status: %', p_status; end if;
+  update pod_inbox set status = p_status, note = p_note, updated_at = now()
+   where user_id = auth.uid() and id = p_inbox_id and deleted_at is null and status in ('pending', 'needs_review');
+  get diagnostics n = row_count;
+  return n > 0;
+end $$;
+
+-- 文字起こしの結果を保存する（1回の処理でまとめて。途中で失敗したら何も書かない）
+--   * エピソードの行がなければ、本文だけの行を作る（imported_at = null → アプリの一覧には出ない）
+--   * すでにあれば（教材を先に取り込んだ回など）、本文だけを入れる。要約や語彙には触らない
+--   * あとで箱を「文字起こし済み」にして、エピソードIDを結び付ける
+create or replace function public.pod_nas_store(p_inbox_id text, p_episode jsonb, p_transcript jsonb)
+returns boolean
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+  ep_id text := p_episode->>'id';
+  n integer;
+begin
+  if uid is null then raise exception 'not authenticated' using errcode = '28000'; end if;
+  if jsonb_typeof(p_transcript) <> 'array' or jsonb_array_length(p_transcript) = 0 then
+    raise exception 'transcript must be a non-empty array';
+  end if;
+  if not exists (select 1 from pod_inbox where user_id = uid and id = p_inbox_id and deleted_at is null) then
+    return false;  -- 処理中にあとで箱から消された
+  end if;
+
+  insert into pod_episodes as t
+    (user_id, id, show, title, published, duration_min, links, transcript, transcript_updated_at, imported_at, updated_at)
+  values
+    (uid, ep_id, p_episode->>'show', p_episode->>'title', (p_episode->>'published')::date,
+     (p_episode->>'duration_min')::integer, coalesce(p_episode->'links', '{}'::jsonb),
+     p_transcript, now(), null, now())
+  on conflict (user_id, id) do update set
+    transcript = excluded.transcript, transcript_updated_at = excluded.transcript_updated_at;
+
+  update pod_inbox set status = 'transcribed', episode_id = ep_id, note = null,
+         show = coalesce(show, p_episode->>'show'), updated_at = now()
+   where user_id = uid and id = p_inbox_id and deleted_at is null and status in ('pending', 'needs_review');
+  get diagnostics n = row_count;
+  return n > 0;
+end $$;
+
+revoke all on function public.pod_nas_list() from public, anon;
+revoke all on function public.pod_nas_note(text, text, text) from public, anon;
+revoke all on function public.pod_nas_store(text, jsonb, jsonb) from public, anon;
+grant execute on function public.pod_nas_list() to authenticated;
+grant execute on function public.pod_nas_note(text, text, text) to authenticated;
+grant execute on function public.pod_nas_store(text, jsonb, jsonb) to authenticated;

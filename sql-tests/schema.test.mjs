@@ -145,3 +145,80 @@ test('不正な送信は丸ごと失敗し、途中まで保存されない', as
   await assert.rejects(push(ALICE, [{ table: 'pod_episodes', row: episode({ id: 'Bad ID!' }) }]), /check constraint/);
   assert.equal((await pull(ALICE)).pod_inbox.length, before);
 });
+
+// ---------- 第2段階：NAS の関数 ----------
+const rpc = (user, sql, params = []) => as(user, async () => (await db.query(sql, params)).rows[0].r);
+const nasList = user => rpc(user, 'select public.pod_nas_list() as r');
+const nasNote = (user, id, st, note) => rpc(user, 'select public.pod_nas_note($1, $2, $3) as r', [id, st, note]);
+const nasStore = (user, id, ep, tr) => rpc(user, 'select public.pod_nas_store($1, $2::jsonb, $3::jsonb) as r', [id, JSON.stringify(ep), JSON.stringify(tr)]);
+const nasEp = (over = {}) => Object.assign({ id: 'bbc-global-news-2026-12-04-five-killed', show: 'Global News Podcast', title: 'Five killed', published: '2026-12-04', duration_min: 30, links: { episode: 'https://podcasts.apple.com/x', audio: 'https://bbc.test/a.mp3' } }, over);
+const TR = [{ t: 0, text: 'This is the Global News Podcast.' }, { t: 4.2, text: 'Hello.' }];
+
+test('NAS：未処理のあとで箱だけを古い順に返す（本人の分だけ）', async () => {
+  await push(ALICE, [
+    { table: 'pod_inbox', row: { id: 'nas-2', url: 'https://podcasts.apple.com/2', status: 'pending', created_at: t(20), updated_at: t(20) } },
+    { table: 'pod_inbox', row: { id: 'nas-1', url: 'https://podcasts.apple.com/1', status: 'pending', created_at: t(10), updated_at: t(10) } },
+    { table: 'pod_inbox', row: { id: 'nas-done', url: 'https://podcasts.apple.com/3', status: 'imported', created_at: t(5), updated_at: t(5) } },
+    { table: 'pod_inbox', row: { id: 'nas-del', url: 'https://podcasts.apple.com/4', status: 'pending', created_at: t(1), updated_at: t(1), deleted_at: t(1) } },
+  ]);
+  const ids = (await nasList(ALICE)).map(x => x.id);
+  assert.deepEqual(ids.filter(i => i.startsWith('nas-')), ['nas-1', 'nas-2']);
+  assert.ok(!(await nasList(BOB)).some(x => x.id.startsWith('nas-')));
+  await assert.rejects(as(null, () => db.query('select public.pod_nas_list()')), /permission denied/);
+});
+
+test('NAS：進み具合のメモを書ける。要確認にもできる。取り込み済み・削除済みには書かない', async () => {
+  assert.equal(await nasNote(ALICE, 'nas-1', 'pending', '文字起こし中 40%'), true);
+  let r = (await pull(ALICE)).pod_inbox.find(x => x.id === 'nas-1');
+  assert.equal(r.note, '文字起こし中 40%');
+  assert.equal(r.status, 'pending');
+  assert.equal(await nasNote(ALICE, 'nas-done', 'needs_review', 'x'), false);
+  assert.equal(await nasNote(ALICE, 'nas-del', 'needs_review', 'x'), false);
+  assert.equal(await nasNote(BOB, 'nas-1', 'needs_review', 'x'), false); // 他人の行は動かせない
+  await assert.rejects(nasNote(ALICE, 'nas-1', 'imported', 'x'), /bad status/);
+  r = (await pull(ALICE)).pod_inbox.find(x => x.id === 'nas-1');
+  assert.equal(r.status, 'pending');
+});
+
+test('NAS：本文を保存すると、本文だけのエピソード行ができ、あとで箱が「文字起こし済み」になる', async () => {
+  const since = (await pull(ALICE)).server_time;
+  assert.equal(await nasStore(ALICE, 'nas-1', nasEp(), TR), true);
+  const d = await pull(ALICE, since); // 差分の受信で端末に届く
+  const ep = d.pod_episodes.find(x => x.id === nasEp().id);
+  assert.deepEqual(ep.transcript, TR);
+  assert.ok(ep.transcript_updated_at);
+  assert.equal(ep.imported_at, null); // 教材はまだ（アプリの一覧には出ない）
+  assert.equal(ep.links.audio, 'https://bbc.test/a.mp3');
+  const ib = d.pod_inbox.find(x => x.id === 'nas-1');
+  assert.equal(ib.status, 'transcribed');
+  assert.equal(ib.episode_id, nasEp().id);
+  assert.equal(ib.note, null);
+  assert.equal(ib.show, 'Global News Podcast');
+  assert.ok(!(await nasList(ALICE)).some(x => x.id === 'nas-1'));
+});
+
+test('NAS：その後に教材を取り込んでも本文は残り、取り込んだ教材にNASが本文を入れ直しても要約は消えない', async () => {
+  await push(ALICE, [{ table: 'pod_episodes', row: episode({ id: nasEp().id, title: 'From Claude', imported_at: t(500), updated_at: new Date(Date.now() + 60000).toISOString() }) }]);
+  let ep = (await pull(ALICE)).pod_episodes.find(x => x.id === nasEp().id);
+  assert.equal(ep.title, 'From Claude');
+  assert.deepEqual(ep.transcript, TR);
+  // 同じ回をもう一度あとで箱に入れて NAS が処理した場合
+  await push(ALICE, [{ table: 'pod_inbox', row: { id: 'nas-again', url: 'https://podcasts.apple.com/1', status: 'pending', updated_at: t(30) } }]);
+  const TR2 = [{ t: 0, text: 'Better transcript.' }];
+  assert.equal(await nasStore(ALICE, 'nas-again', nasEp({ title: 'Raw title' }), TR2), true);
+  ep = (await pull(ALICE)).pod_episodes.find(x => x.id === nasEp().id);
+  assert.equal(ep.title, 'From Claude');
+  assert.deepEqual(ep.summary, { en: ['a'], ja: ['あ'] });
+  assert.deepEqual(ep.transcript, TR2);
+});
+
+test('NAS：処理中に消されたあとで箱・空の本文・他人の行は保存しない', async () => {
+  assert.equal(await nasStore(ALICE, 'nas-del', nasEp({ id: 'deleted-one' }), TR), false);
+  assert.ok(!(await pull(ALICE)).pod_episodes.some(x => x.id === 'deleted-one'));
+  await assert.rejects(nasStore(ALICE, 'nas-2', nasEp({ id: 'empty-one' }), []), /non-empty/);
+  assert.equal(await nasStore(BOB, 'nas-2', nasEp({ id: 'bob-try' }), TR), false);
+  assert.ok(!(await pull(BOB)).pod_episodes.some(x => x.id === 'bob-try'));
+  await assert.rejects(nasStore(ALICE, 'nas-2', nasEp({ id: 'Bad ID!' }), TR), /check constraint/);
+  assert.equal((await pull(ALICE)).pod_inbox.find(x => x.id === 'nas-2').status, 'pending'); // 失敗したら何も変わらない
+  await assert.rejects(as(null, () => db.query(`select public.pod_nas_store('nas-2', '{}'::jsonb, '[]'::jsonb)`)), /permission denied/);
+});
