@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f5f4f0" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#14161a" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fff8ef" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16132a" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -19,26 +19,31 @@
    デザインの土台（色・文字・余白）
    ============================================================ */
 :root {
-  --bg: #f5f4f0;
+  /* 明るく楽しい配色：クリーム色の地に、すみれ色を主役、コーラル・ミント・ひまわり色を差し色に */
+  --bg: #fff8ef;
   --surface: #ffffff;
-  --surface-2: #efede7;
-  --line: #e2dfd7;
-  --text: #1c1c1e;
-  --text-2: #5f5d58;
-  --text-3: #8d8a83;
-  --accent: #0f766e;
+  --surface-2: #f6efe6;
+  --line: #efe4d6;
+  --text: #2a2238;
+  --text-2: #675e75;
+  --text-3: #9a91a6;
+  --accent: #6d4aff;
   --accent-ink: #ffffff;
-  --accent-soft: #d8efec;
-  --mark: #fde68a;
-  --mark-ink: #4a3500;
-  --good: #15803d;
+  --accent-soft: #ece6ff;
+  --accent-2: #ff6b4a;
+  --grad: linear-gradient(135deg, #7b5cff 0%, #b44cf0 52%, #ff6b8b 100%);
+  --mark: #ffe27a;
+  --mark-ink: #3d2c00;
+  --good: #12a150;
   --good-soft: #dcfce7;
-  --bad: #b42318;
-  --bad-soft: #fde4e1;
-  --warn: #b45309;
-  --warn-soft: #fef3c7;
-  --shadow: 0 1px 2px rgba(0,0,0,.05), 0 4px 16px rgba(0,0,0,.04);
-  --radius: 14px;
+  --bad: #e5383b;
+  --bad-soft: #ffe3e3;
+  --warn: #c26a00;
+  --warn-soft: #fff1cc;
+  /* 番組ごとの色 */
+  --c1: #6d4aff; --c2: #f0532f; --c3: #0ea58a; --c4: #e08a00; --c5: #2f7cf6; --c6: #e0408f;
+  --shadow: 0 1px 2px rgba(60,30,90,.05), 0 6px 20px rgba(60,30,90,.06);
+  --radius: 18px;
   --tabbar-h: 58px;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
@@ -46,24 +51,27 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #14161a;
-    --surface: #1d2025;
-    --surface-2: #262a30;
-    --line: #30353c;
-    --text: #f1f1ef;
-    --text-2: #b6b4ae;
-    --text-3: #85827c;
-    --accent: #2dd4bf;
-    --accent-ink: #062b27;
-    --accent-soft: #123b37;
+    --bg: #16132a;
+    --surface: #221d3a;
+    --surface-2: #2c2649;
+    --line: #3a3358;
+    --text: #f4f1ff;
+    --text-2: #c3bcd8;
+    --text-3: #8f87a8;
+    --accent: #a993ff;
+    --accent-ink: #1b1240;
+    --accent-soft: #33295e;
+    --accent-2: #ff8a70;
+    --grad: linear-gradient(135deg, #5b3fe0 0%, #9a3ad6 52%, #e0507a 100%);
     --mark: #6b5310;
     --mark-ink: #fff3c4;
     --good: #4ade80;
     --good-soft: #12301d;
-    --bad: #f87171;
-    --bad-soft: #3a1714;
+    --bad: #ff7b7b;
+    --bad-soft: #3a1720;
     --warn: #fbbf24;
     --warn-soft: #3a2c0b;
+    --c1: #a993ff; --c2: #ff8a70; --c3: #3fd8b8; --c4: #ffc24d; --c5: #7fb0ff; --c6: #ff7fbf;
     --shadow: none;
   }
 }
@@ -97,7 +105,7 @@ a { color: var(--accent); }
   border-bottom: 1px solid transparent;
 }
 .topbar.scrolled { border-bottom-color: var(--line); }
-.topbar h1 { flex: 1; margin: 0; font-size: 20px; font-weight: 700; letter-spacing: .01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar h1 { flex: 1; margin: 0; font-size: 21px; font-weight: 800; letter-spacing: .01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icon-btn {
   display: inline-grid; place-items: center;
   min-width: 40px; height: 40px; padding: 0 8px;
@@ -139,12 +147,15 @@ main {
 }
 .tabbar a svg { width: 24px; height: 24px; }
 .tabbar a[aria-current="page"] { color: var(--accent); }
+.tabbar a[aria-current="page"] .ic { background: var(--accent-soft); }
+.tabbar a > span.ic { width: 52px; height: 30px; border-radius: 15px; transition: background .2s; }
 .tabbar .badge {
   position: absolute; transform: translate(14px, -10px);
   min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
   background: var(--bad); color: #fff; font-size: 11px; line-height: 18px; text-align: center;
 }
 .tabbar a > span.ic { position: relative; display: grid; place-items: center; }
+.tabbar a[aria-current="page"] { font-weight: 800; }
 
 /* ---------- 共通パーツ ---------- */
 .card {
@@ -161,8 +172,8 @@ main {
 .tiny { font-size: 12px; }
 .nowrap { white-space: nowrap; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.section-title { margin: 24px 4px 8px; font-size: 13px; font-weight: 700; color: var(--text-2); letter-spacing: .04em; }
-h2 { font-size: 22px; line-height: 1.35; margin: 0; }
+.section-title { margin: 24px 4px 8px; font-size: 13px; font-weight: 800; color: var(--accent); letter-spacing: .04em; }
+h2 { font-size: 22px; line-height: 1.35; margin: 0; font-weight: 800; }
 h3 { font-size: 17px; margin: 0; }
 .chip {
   display: inline-flex; align-items: center; gap: 4px;
@@ -175,15 +186,15 @@ h3 { font-size: 17px; margin: 0; }
 .chip.warn { background: var(--warn-soft); color: var(--warn); }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 44px; padding: 0 16px; border-radius: 12px;
+  min-height: 44px; padding: 0 18px; border-radius: 999px;
   border: 1px solid var(--line); background: var(--surface); color: var(--text);
-  font-weight: 600; font-size: 15px; text-decoration: none;
+  font-weight: 700; font-size: 15px; text-decoration: none;
 }
 .btn:hover { background: var(--surface-2); }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 30%, transparent); }
 .btn.primary:hover { filter: brightness(1.05); }
 .btn.danger { color: var(--bad); }
-.btn.small { min-height: 36px; padding: 0 12px; font-size: 14px; border-radius: 10px; }
+.btn.small { min-height: 36px; padding: 0 14px; font-size: 14px; }
 .btn.block { width: 100%; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
@@ -230,16 +241,30 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
   flex: none; min-height: 34px; padding: 0 14px; border-radius: 999px;
   border: 1px solid var(--line); background: var(--surface); font-size: 14px; font-weight: 600; color: var(--text-2);
 }
-.filters button[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--bg); }
-.ep-card { display: block; color: inherit; text-decoration: none; }
-.ep-card:hover { border-color: var(--text-3); }
-.ep-card .title { font-size: 17px; font-weight: 700; line-height: 1.4; margin: 6px 0 2px; }
+.filters button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.ep-card { display: block; position: relative; overflow: hidden; color: inherit; text-decoration: none; padding-left: 22px; transition: transform .12s; }
+.ep-card::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; background: var(--show, var(--accent)); }
+.ep-card:hover { border-color: var(--show, var(--text-3)); }
+.ep-card:active { transform: scale(.985); }
+.chip.show { background: color-mix(in srgb, var(--show, var(--accent)) 14%, var(--surface)); color: var(--show, var(--accent)); font-weight: 800; }
+.ep-card .title { font-size: 17px; font-weight: 800; line-height: 1.4; margin: 6px 0 2px; }
 .ep-card .meta { display: flex; gap: 14px; margin-top: 10px; font-size: 13px; color: var(--text-2); }
 .ep-card .meta b { color: var(--text); font-weight: 700; }
 
 /* ---------- 学習画面 ---------- */
-.ep-head .show { font-size: 13px; font-weight: 700; color: var(--accent); }
+.ep-head h2 { font-size: 24px; font-weight: 800; }
 .player { padding: 10px 14px; }
+.card.player:has(.controls) { background: var(--grad); border: 0; color: #fff; box-shadow: 0 8px 24px rgba(109,74,255,.28); }
+.card.player:has(.controls) .times { color: rgba(255,255,255,.85); }
+.card.player:has(.controls) input[type="range"] { -webkit-appearance: none; appearance: none; height: 28px; background: transparent; }
+.card.player:has(.controls) input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: rgba(255,255,255,.35); }
+.card.player:has(.controls) input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: rgba(255,255,255,.35); }
+.card.player:has(.controls) input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -7px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+.card.player:has(.controls) input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; border: 0; border-radius: 50%; background: #fff; }
+.card.player:has(.controls) .play { background: #fff; color: #6d4aff; box-shadow: 0 4px 12px rgba(0,0,0,.18); }
+.card.player:has(.controls) .skip { background: rgba(255,255,255,.2); color: #fff; }
+.card.player:has(.controls) select { background: rgba(255,255,255,.2); color: #fff; border-color: rgba(255,255,255,.35); }
+.card.player:has(.controls) select option { color: #2a2238; }
 .player .controls { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 4px; }
 .player .play {
   width: 48px; height: 48px; border-radius: 50%; border: 0;
@@ -265,18 +290,25 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
   flex: none; min-height: 36px; padding: 0 14px; border-radius: 10px; border: 0;
   background: transparent; font-size: 15px; font-weight: 700; color: var(--text-3);
 }
-.subtabs button[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); border: 1px solid var(--line); }
+.subtabs button { border-radius: 999px; }
+.subtabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 30%, transparent); }
 .summary-list { margin: 0; padding: 0; list-style: none; counter-reset: s; }
 .summary-list li { position: relative; padding: 12px 0 12px 36px; border-bottom: 1px solid var(--line); counter-increment: s; }
 .summary-list li:last-child { border-bottom: 0; }
 .summary-list li::before {
   content: counter(s); position: absolute; left: 0; top: 13px;
-  width: 24px; height: 24px; border-radius: 50%; background: var(--accent-soft); color: var(--accent);
+  width: 24px; height: 24px; border-radius: 50%; background: var(--c1); color: #fff;
   font-size: 12px; font-weight: 800; display: grid; place-items: center;
 }
-.vocab-card .term { font-size: 20px; font-weight: 800; letter-spacing: .005em; }
+.summary-list li:nth-child(6n+2)::before { background: var(--c2); }
+.summary-list li:nth-child(6n+3)::before { background: var(--c3); }
+.summary-list li:nth-child(6n+4)::before { background: var(--c4); }
+.summary-list li:nth-child(6n+5)::before { background: var(--c5); }
+.summary-list li:nth-child(6n+6)::before { background: var(--c6); }
+@media (prefers-color-scheme: dark) { .summary-list li::before { color: #16132a; } }
+.vocab-card .term { font-size: 21px; font-weight: 800; color: var(--accent); letter-spacing: .005em; }
 .vocab-card .meaning { font-size: 16px; margin-top: 6px; }
-.vocab-card .ex { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: 15px; }
+.vocab-card .ex { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--c4) 10%, var(--surface)); border-left: 4px solid var(--c4); font-size: 15px; }
 .vocab-card .ex .en { font-style: italic; }
 .vocab-card .ex .ja { color: var(--text-2); font-size: 14px; margin-top: 2px; }
 .vocab-card .actions { display: flex; gap: 8px; margin-top: 12px; }
@@ -303,7 +335,7 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
 .transcript .ts:disabled { color: var(--text-3); }
 .choice-list { display: grid; gap: 8px; margin-top: 12px; }
 .choice {
-  text-align: left; min-height: 48px; padding: 10px 14px; border-radius: 12px;
+  text-align: left; min-height: 48px; padding: 10px 14px; border-radius: 14px;
   border: 1px solid var(--line); background: var(--surface); font-size: 15px; line-height: 1.45;
 }
 .choice:hover:not(:disabled) { border-color: var(--text-3); }
@@ -325,11 +357,11 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
 .mini .t { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; text-decoration: none; }
 
 /* ---------- クイズ ---------- */
-.quiz-progress { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
-.quiz-progress > div { height: 100%; background: var(--accent); transition: width .25s; }
+.quiz-progress { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.quiz-progress > div { height: 100%; background: var(--grad); transition: width .25s; }
 .quiz-prompt { font-size: 22px; font-weight: 800; line-height: 1.4; margin: 16px 0 4px; }
 .quiz-prompt.long { font-size: 17px; font-weight: 600; }
-.score-big { font-size: 56px; font-weight: 800; line-height: 1; letter-spacing: -.02em; }
+.score-big { font-size: 64px; font-weight: 900; line-height: 1; letter-spacing: -.02em; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .check-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 2px; }
 .check-row input { width: 20px; height: 20px; accent-color: var(--accent); }
 
@@ -421,7 +453,7 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
          変更は「データ＋送信待ちキュー」を1回の書き込みで保存し、
          オンライン時に Supabase と同期する。
    ================================================================== */
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const CONFIG = Object.assign({
   supabaseUrl: 'https://disfgytjjflnlowywess.supabase.co',
   // anon キー（公開してよい種類）。データは RLS で本人の行だけに制限している
@@ -1343,6 +1375,12 @@ function rerender(opts = {}) {
 }
 
 /* ---------- 一覧 ---------- */
+/** 番組名から決まる色（同じ番組はいつも同じ色） */
+function showColor(name) {
+  let n = 0;
+  for (const ch of String(name || '')) n = (n * 31 + ch.codePointAt(0)) >>> 0;
+  return `var(--c${n % 6 + 1})`;
+}
 function viewList() {
   const filter = viewState.listShow || '';
   const all = episodes();
@@ -1364,8 +1402,8 @@ function viewList() {
   }
   wrap.append(h('div', { class: 'stack' }, list.map(ep => {
     const acc = episodeAccuracy(ep.id);
-    return h('a', { class: 'card ep-card', href: '#/episode/' + encodeURIComponent(ep.id) },
-      h('div', { class: 'row' }, h('span', { class: 'chip accent ellipsis', style: 'max-width:70%' }, ep.show || '番組不明'), h('span', { class: 'grow' }), h('span', { class: 'tiny faint nowrap' }, ep.listened ? '聴いた日 ' + fmtDate(ep.listened) : fmtDate(ep.published))),
+    return h('a', { class: 'card ep-card', style: '--show:' + showColor(ep.show), href: '#/episode/' + encodeURIComponent(ep.id) },
+      h('div', { class: 'row' }, h('span', { class: 'chip show ellipsis', style: 'max-width:70%' }, ep.show || '番組不明'), h('span', { class: 'grow' }), h('span', { class: 'tiny faint nowrap' }, ep.listened ? '聴いた日 ' + fmtDate(ep.listened) : fmtDate(ep.published))),
       h('div', { class: 'title' }, ep.title),
       ep.theme ? h('div', { class: 'small muted' }, ep.theme) : null,
       h('div', { class: 'meta' },
@@ -1383,7 +1421,8 @@ function viewEpisode() {
   $('#page-title').textContent = ep.show || '';
   loadEpisodeAudio(ep);
   const wrap = h('div');
-  wrap.append(h('div', { class: 'ep-head', style: 'margin:4px 2px 12px' },
+  wrap.append(h('div', { class: 'ep-head', style: 'margin:4px 2px 12px;--show:' + showColor(ep.show) },
+    ep.show ? h('span', { class: 'chip show', style: 'margin-bottom:8px' }, ep.show) : null,
     h('h2', null, ep.title),
     h('div', { class: 'row wrap small muted', style: 'margin-top:6px;gap:6px 12px' },
       ep.published ? h('span', null, '公開 ' + fmtDate(ep.published)) : null,
