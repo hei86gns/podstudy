@@ -91,3 +91,16 @@ test('NAS：要確認になった回は理由を表示する', async ({ page, co
   await expect(page.locator('.chip', { hasText: '要確認' })).toBeVisible();
   await expect(page.getByText('理由：Apple Podcasts の「エピソード」のリンクではありません')).toBeVisible();
 });
+
+test('あとで箱：Podcasts アプリの「リンクをコピー」（文字ではなくリンクの種類）でも追加できる', async ({ page }) => {
+  await page.goto('/#/inbox');
+  // Podcasts アプリと同じく、クリップボードに「リンク」だけが入っていて「文字」は空
+  await page.evaluate(u => {
+    const blob = new Blob([u + '\r\n'], { type: 'text/uri-list' });
+    navigator.clipboard.read = async () => [{ types: ['text/uri-list'], getType: async () => blob }];
+    navigator.clipboard.readText = async () => '';
+  }, APPLE);
+  await page.getByRole('button', { name: '📋 コピーしたリンクを追加' }).click();
+  await expect(page.locator('.chip', { hasText: '未処理' })).toBeVisible();
+  await expect(page.getByRole('link', { name: APPLE })).toBeVisible();
+});

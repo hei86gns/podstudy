@@ -453,7 +453,7 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
          変更は「データ＋送信待ちキュー」を1回の書き込みで保存し、
          オンライン時に Supabase と同期する。
    ================================================================== */
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 const CONFIG = Object.assign({
   supabaseUrl: 'https://disfgytjjflnlowywess.supabase.co',
   // anon キー（公開してよい種類）。データは RLS で本人の行だけに制限している
@@ -1661,9 +1661,25 @@ async function addInboxUrl(text, show) {
   toast('あとで箱に入れました');
   return true;
 }
+/** クリップボードのリンクを読む。Podcasts アプリの「リンクをコピー」は文字ではなく
+ *  「リンク」の種類で入るので、readText() だけでは空になる（メモ帳を通すと文字になる） */
+async function readClipboardLink() {
+  if (navigator.clipboard.read) {
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        for (const type of ['text/uri-list', 'text/plain', 'text/html']) {
+          if (!item.types.includes(type)) continue;
+          const t = await (await item.getType(type)).text();
+          if (/https?:\/\//.test(t)) return type === 'text/uri-list' ? t.split(/\r?\n/).find(l => l && !l.startsWith('#')) || t : t;
+        }
+      }
+    } catch { /* 下の readText に任せる */ }
+  }
+  return navigator.clipboard.readText();
+}
 async function addInboxFromClipboard() {
   let text = '';
-  try { text = await navigator.clipboard.readText(); }
+  try { text = await readClipboardLink(); }
   catch { toast('読み取れませんでした。「手で入力する」から貼り付けてください'); return; }
   if (await addInboxUrl(text)) rerender();
 }
