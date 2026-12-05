@@ -4,8 +4,16 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p deploy
-read -r -p "podstudy のメールアドレス: " EMAIL
-read -r -s -p "podstudy のパスワード（入力しても表示されません）: " PASS; echo
+if [ "${GUI:-}" = 1 ]; then
+  # Mac の入力画面で聞く（パスワードは ● で隠れる）
+  ask() { osascript -e "text returned of (display dialog \"$1\" default answer \"\" $2 with title \"podstudy NAS 設定\" buttons {\"キャンセル\", \"OK\"} default button \"OK\" cancel button \"キャンセル\")"; }
+  EMAIL=$(ask "podstudy（tangocho）にログインするメールアドレス" "")
+  PASS=$(ask "podstudy（tangocho）のパスワード" "with hidden answer")
+else
+  read -r -p "podstudy のメールアドレス: " EMAIL
+  read -r -s -p "podstudy のパスワード（入力しても表示されません）: " PASS; echo
+fi
+[ -n "$EMAIL" ] && [ -n "$PASS" ] || { echo "メールアドレスかパスワードが空です"; exit 1; }
 # YAML の文字列として安全に書く（' は ''、Docker が変数と誤解する $ は $$ にする）
 q() { printf "'%s'" "$(printf '%s' "$1" | sed -e "s/'/''/g" -e 's/\$/$$/g')"; }
 umask 077
