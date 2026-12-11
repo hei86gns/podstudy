@@ -222,3 +222,49 @@ test('NAS：処理中に消されたあとで箱・空の本文・他人の行�
   assert.equal((await pull(ALICE)).pod_inbox.find(x => x.id === 'nas-2').status, 'pending'); // 失敗したら何も変わらない
   await assert.rejects(as(null, () => db.query(`select public.pod_nas_store('nas-2', '{}'::jsonb, '[]'::jsonb)`)), /permission denied/);
 });
+
+// ---------- 2026-12-12：教材を先に作った回（TED など）にも NAS が本文を入れる ----------
+test('NAS：取り込み済みで本文がない回も対象になり、Claude が付けたIDの回に本文と音声URLが入る', async () => {
+  const id = 'ted-talks-daily-2026-11-01-a-favor';
+  await push(ALICE, [
+    { table: 'pod_episodes', row: episode({ id, title: 'A favor', links: { episode: 'https://podcasts.apple.com/ted', audio: null }, imported_at: t(100), updated_at: t(100) }) },
+    { table: 'pod_inbox', row: { id: 'ted-1', url: 'https://podcasts.apple.com/ted', status: 'imported', episode_id: id, created_at: t(2), updated_at: t(100) } },
+    { table: 'pod_inbox', row: { id: 'ted-gone', url: 'https://podcasts.apple.com/ted2', status: 'imported', episode_id: 'no-such-episode', created_at: t(3), updated_at: t(100) } },
+  ]);
+  let items = await nasList(ALICE);
+  assert.ok(items.some(x => x.id === 'ted-1' && x.episode_id === id));
+  assert.ok(!items.some(x => x.id === 'ted-gone'));       // エピソードがない
+  assert.ok(!(await nasList(BOB)).some(x => x.id === 'ted-1'));
+  // 進み具合のメモは書けるが、状態は「取り込み済み」のまま
+  assert.equal(await nasNote(ALICE, 'ted-1', 'pending', '文字起こし中 20%'), true);
+  let ib = (await pull(ALICE)).pod_inbox.find(x => x.id === 'ted-1');
+  assert.equal(ib.status, 'imported');
+  assert.ok((await nasList(ALICE)).some(x => x.id === 'ted-1'));
+  // NAS が計算したIDは違っても、結び付いた回に入る
+  assert.equal(await nasStore(ALICE, 'ted-1', nasEp({ id: 'ted-different-id', title: 'Raw', links: { audio: 'https://ted.test/a.mp3' } }), TR), true);
+  const d = await pull(ALICE);
+  const ep = d.pod_episodes.find(x => x.id === id);
+  assert.deepEqual(ep.transcript, TR);
+  assert.equal(ep.title, 'A favor');
+  assert.equal(ep.links.audio, 'https://ted.test/a.mp3');
+  assert.equal(ep.links.episode, 'https://podcasts.apple.com/ted');
+  assert.ok(new Date(ep.updated_at) > new Date(t(100)));  // 音声URLが端末に届くよう更新時刻を進める
+  assert.ok(!d.pod_episodes.some(x => x.id === 'ted-different-id'));
+  ib = d.pod_inbox.find(x => x.id === 'ted-1');
+  assert.equal(ib.status, 'imported');
+  assert.equal(ib.note, null);
+  assert.ok(!(await nasList(ALICE)).some(x => x.id === 'ted-1')); // 本文が入ったので対象外
+});
+
+test('NAS：本文だけ後から入れる回が失敗したら「本文：」のメモを付け、くり返さない', async () => {
+  const id = 'ted-talks-daily-2026-11-02-broken';
+  await push(ALICE, [
+    { table: 'pod_episodes', row: episode({ id, imported_at: t(100), updated_at: t(100) }) },
+    { table: 'pod_inbox', row: { id: 'ted-2', url: 'https://podcasts.apple.com/ted3', status: 'imported', episode_id: id, created_at: t(4), updated_at: t(100) } },
+  ]);
+  assert.equal(await nasNote(ALICE, 'ted-2', 'needs_review', '音声が見つかりません'), true);
+  const ib = (await pull(ALICE)).pod_inbox.find(x => x.id === 'ted-2');
+  assert.equal(ib.status, 'imported');
+  assert.equal(ib.note, '本文：音声が見つかりません');
+  assert.ok(!(await nasList(ALICE)).some(x => x.id === 'ted-2'));
+});

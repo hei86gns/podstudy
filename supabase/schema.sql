@@ -11,6 +11,7 @@
 --   * synced_at  … サーバーが受け取った時刻（トリガーで自動）。差分取得の目印に使う。
 --   * deleted_at … 削除の印（行そのものは消さない）。他端末・tangocho に「消えた」ことを伝える。
 --   * pod_episodes.transcript は NAS の文字起こし処理だけが書く。アプリの送信では上書きしない。
+--     （TED など教材を先に作った回も、NAS が後から本文を入れる。Mac の Obsidian 書き出しが読む）
 -- =====================================================================
 
 -- ---------- テーブル ----------
@@ -284,7 +285,26 @@ grant execute on function public.pod_pull(timestamptz) to authenticated;
 -- 本人の行しか読めず・書けない（管理者の鍵は使わない）。
 -- =====================================================================
 
--- 未処理（pending）のあとで箱を古い順に返す
+-- 取り込み済みで、本文だけがまだの回か
+create or replace function public.pod_nas_needs_text(t public.pod_inbox)
+returns boolean
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  select t.status = 'imported' and t.episode_id is not null
+     and (t.note is null or t.note like '文字起こし中%')
+     and exists (select 1 from pod_episodes e
+                  where e.user_id = t.user_id and e.id = t.episode_id
+                    and e.deleted_at is null and e.transcript is null)
+$$;
+
+-- 文字起こしを待っているあとで箱を古い順に返す
+--   * 未処理（pending）
+--   * 2026-12-12 追加：教材は取り込み済み（imported）なのに本文がない回（TED など、
+--     NAS の文字起こしより先に Claude で教材を作った回）。本文だけを後から入れる。
+--     失敗して「本文：」のメモが付いたものは、くり返さないよう対象から外す
 create or replace function public.pod_nas_list()
 returns jsonb
 language sql
@@ -292,12 +312,16 @@ stable
 security invoker
 set search_path = public
 as $$
-  select coalesce(jsonb_agg(jsonb_build_object('id', t.id, 'url', t.url, 'show', t.show, 'note', t.note) order by t.created_at), '[]'::jsonb)
+  select coalesce(jsonb_agg(jsonb_build_object('id', t.id, 'url', t.url, 'show', t.show, 'note', t.note, 'episode_id', t.episode_id)
+                            order by t.created_at), '[]'::jsonb)
   from pod_inbox t
-  where t.user_id = auth.uid() and t.status = 'pending' and t.deleted_at is null
+  where t.user_id = auth.uid() and t.deleted_at is null
+    and (t.status = 'pending' or public.pod_nas_needs_text(t))
 $$;
 
--- 進み具合のメモ（note）と状態を書く。削除済み・取り込み済みの行には触らない
+-- 進み具合のメモ（note）と状態を書く。削除済みの行には触らない
+--   * 取り込み済みの回（本文だけ後から入れる回）は状態を変えず、メモだけ書く。
+--     要確認（needs_review）のときは「本文：」を付けて、次から対象外にする
 create or replace function public.pod_nas_note(p_inbox_id text, p_status text, p_note text)
 returns boolean
 language plpgsql
@@ -311,13 +335,21 @@ begin
   update pod_inbox set status = p_status, note = p_note, updated_at = now()
    where user_id = auth.uid() and id = p_inbox_id and deleted_at is null and status in ('pending', 'needs_review');
   get diagnostics n = row_count;
+  if n = 0 then
+    update pod_inbox t
+       set note = case when p_status = 'needs_review' then '本文：' || p_note else p_note end, updated_at = now()
+     where t.user_id = auth.uid() and t.id = p_inbox_id and t.deleted_at is null and public.pod_nas_needs_text(t);
+    get diagnostics n = row_count;
+  end if;
   return n > 0;
 end $$;
 
 -- 文字起こしの結果を保存する（1回の処理でまとめて。途中で失敗したら何も書かない）
+--   * あとで箱に結び付いたエピソードがあれば、その回に本文を入れる（Claude が付けたIDを優先）
 --   * エピソードの行がなければ、本文だけの行を作る（imported_at = null → アプリの一覧には出ない）
---   * すでにあれば（教材を先に取り込んだ回など）、本文だけを入れる。要約や語彙には触らない
---   * あとで箱を「文字起こし済み」にして、エピソードIDを結び付ける
+--   * すでにあれば（教材を先に取り込んだ回など）、本文だけを入れる。要約や語彙には触らない。
+--     音声のURLがない回には、NAS が見つけた音声のURLも入れる（再生できるように）
+--   * 未処理のあとで箱は「文字起こし済み」にする。取り込み済みのものはメモを消すだけ
 create or replace function public.pod_nas_store(p_inbox_id text, p_episode jsonb, p_transcript jsonb)
 returns boolean
 language plpgsql
@@ -326,16 +358,20 @@ set search_path = public
 as $$
 declare
   uid uuid := auth.uid();
-  ep_id text := p_episode->>'id';
-  n integer;
+  ib pod_inbox;
+  ep_id text;
 begin
   if uid is null then raise exception 'not authenticated' using errcode = '28000'; end if;
   if jsonb_typeof(p_transcript) <> 'array' or jsonb_array_length(p_transcript) = 0 then
     raise exception 'transcript must be a non-empty array';
   end if;
-  if not exists (select 1 from pod_inbox where user_id = uid and id = p_inbox_id and deleted_at is null) then
+  select * into ib from pod_inbox where user_id = uid and id = p_inbox_id and deleted_at is null;
+  if not found then
     return false;  -- 処理中にあとで箱から消された
   end if;
+  ep_id := coalesce(
+    (select e.id from pod_episodes e where e.user_id = uid and e.id = ib.episode_id and e.deleted_at is null),
+    p_episode->>'id');
 
   insert into pod_episodes as t
     (user_id, id, show, title, published, duration_min, links, transcript, transcript_updated_at, imported_at, updated_at)
@@ -344,18 +380,28 @@ begin
      (p_episode->>'duration_min')::integer, coalesce(p_episode->'links', '{}'::jsonb),
      p_transcript, now(), null, now())
   on conflict (user_id, id) do update set
-    transcript = excluded.transcript, transcript_updated_at = excluded.transcript_updated_at;
+    transcript = excluded.transcript, transcript_updated_at = excluded.transcript_updated_at,
+    links = case when coalesce(t.links->>'audio', '') = '' and coalesce(excluded.links->>'audio', '') <> ''
+                 then t.links || jsonb_build_object('audio', excluded.links->'audio') else t.links end,
+    updated_at = case when coalesce(t.links->>'audio', '') = '' and coalesce(excluded.links->>'audio', '') <> ''
+                      then greatest(now(), t.updated_at + interval '1 millisecond') else t.updated_at end;
 
-  update pod_inbox set status = 'transcribed', episode_id = ep_id, note = null,
-         show = coalesce(show, p_episode->>'show'), updated_at = now()
-   where user_id = uid and id = p_inbox_id and deleted_at is null and status in ('pending', 'needs_review');
-  get diagnostics n = row_count;
-  return n > 0;
+  if ib.status in ('pending', 'needs_review') then
+    update pod_inbox set status = 'transcribed', episode_id = ep_id, note = null,
+           show = coalesce(show, p_episode->>'show'), updated_at = now()
+     where user_id = uid and id = p_inbox_id;
+  elsif ib.note is not null then
+    update pod_inbox set note = null, updated_at = now() where user_id = uid and id = p_inbox_id;
+  end if;
+  return true;
 end $$;
 
+
+revoke all on function public.pod_nas_needs_text(public.pod_inbox) from public, anon;
 revoke all on function public.pod_nas_list() from public, anon;
 revoke all on function public.pod_nas_note(text, text, text) from public, anon;
 revoke all on function public.pod_nas_store(text, jsonb, jsonb) from public, anon;
+grant execute on function public.pod_nas_needs_text(public.pod_inbox) to authenticated;
 grant execute on function public.pod_nas_list() to authenticated;
 grant execute on function public.pod_nas_note(text, text, text) to authenticated;
 grant execute on function public.pod_nas_store(text, jsonb, jsonb) to authenticated;
