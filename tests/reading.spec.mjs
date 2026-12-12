@@ -63,3 +63,28 @@ test('本文：プレーヤーが上に残り、今の行を追いかけ、指�
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   await expect(page.locator('.ep-head h2')).toBeInViewport();
 });
+
+test('設定で文字サイズを変えられ、次に開いても残る。特大でも横にはみ出さない', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await setup(page);
+  await importEpisode(page, makeEpisode());
+  const id = makeEpisode().id;
+  const size = () => page.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize));
+  expect(await size()).toBe(16);
+  await page.locator('#settings-btn').click();
+  const group = page.getByRole('group', { name: '文字サイズ' });
+  await expect(group.getByRole('button', { name: '標準' })).toHaveAttribute('aria-pressed', 'true');
+  await group.getByRole('button', { name: '特大' }).click();
+  await expect(group.getByRole('button', { name: '特大' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(group.getByRole('button', { name: '標準' })).toHaveAttribute('aria-pressed', 'false');
+  expect(await size()).toBeCloseTo(22.4, 1);
+  await page.reload();
+  await page.evaluate(() => window.podstudy.ready);
+  expect(await size()).toBeCloseTo(22.4, 1);
+  for (const hash of ['#/list', '#/inbox', '#/search', '#/quiz', '#/import', ...['summary', 'vocab', 'transcript', 'comp', 'discussion', 'more'].map(t => `#/episode/${id}/${t}`)]) {
+    await page.goto('/' + hash);
+    await page.waitForTimeout(80);
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    expect(over, hash).toBeLessThanOrEqual(0);
+  }
+});
