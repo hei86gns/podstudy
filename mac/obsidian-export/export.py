@@ -8,6 +8,7 @@ Obsidian Vault の決まったフォルダに Markdown で保存する。
 * 文字起こし：1エピソード＝1ファイル（NAS が本文を入れた回）
 * 教材：要約・用語集・小テスト を別々のファイル（教材を取り込んだ回）
 * 中身が変わったときだけ書き直す（同じファイル名なら上書き）。ファイルは消さない
+* Vault 側で足されたタグは消さない（アプリのタグと合わせて書く）
 * タイトルが変わってファイル名が変わったときは、前のファイルを新しい名前に移してから書く
 * 音声・画像は書き出さない
 * ログインは本人のアカウント。パスワードは Mac のキーチェーンから読む（ファイルには書かない）
@@ -135,11 +136,15 @@ def yaml_str(v):
     return json.dumps(str(v), ensure_ascii=False)
 
 
+def yaml_list(k, v):
+    return f'{k}: [' + ', '.join(yaml_str(x) if re.search(r'[,\[\]:#"\']', str(x)) else str(x) for x in v) + ']'
+
+
 def front_matter(pairs):
     out = ['---']
     for k, v in pairs:
         if isinstance(v, list):
-            out.append(f'{k}: [' + ', '.join(yaml_str(x) if re.search(r'[,\[\]:#"\']', str(x)) else str(x) for x in v) + ']')
+            out.append(yaml_list(k, v))
         elif isinstance(v, int):
             out.append(f'{k}: {v}')
         else:
@@ -260,6 +265,85 @@ def plan_files(data, cfg):
     return out
 
 
+# ---------- Vault 側で足されたタグを残す ----------
+def unquote(s):
+    s = s.strip()
+    if len(s) >= 2 and s[0] == s[-1] == '"':
+        try:
+            return json.loads(s)
+        except ValueError:
+            return s[1:-1]
+    if len(s) >= 2 and s[0] == s[-1] == "'":
+        return s[1:-1].replace("''", "'")
+    return s
+
+
+def find_tags(text):
+    """先頭のプロパティから tags を探し、(開始行, 終了行, タグの一覧) を返す。なければ None
+    読める形：「tags: [a, b]」「tags: a, b」、「tags:」の下に「  - a」と並ぶ形"""
+    lines = text.split('\n')
+    if lines[0].strip() != '---':
+        return None
+    end = next((i for i, x in enumerate(lines[1:], 1) if x.strip() == '---'), None)
+    if end is None:
+        return None
+    for i in range(1, end):
+        m = re.match(r'tags\s*:(.*)$', lines[i])
+        if not m:
+            continue
+        value, j = m.group(1).strip(), i + 1
+        if value.startswith('['):
+            while ']' not in value and j < end:  # [ ] が複数行に分かれた形
+                value += ' ' + lines[j].strip()
+                j += 1
+            value = value[1:value.rfind(']')] if ']' in value else value[1:]
+        if value:
+            items = re.findall(r'\s*("(?:[^"\\]|\\.)*"|\'(?:[^\']|\'\')*\'|[^,]+)', value)
+        else:
+            items = []
+            while j < end and (not lines[j].strip() or re.match(r'\s*-(\s|$)', lines[j])):
+                items.append(lines[j].strip()[1:])
+                j += 1
+        return i, j, [t for t in (unquote(x) for x in items) if t]
+    return None
+
+
+def with_tags(text, tags):
+    """text の tags を差し替える"""
+    i, j, _ = find_tags(text)
+    lines = text.split('\n')
+    return '\n'.join(lines[:i] + [yaml_list('tags', tags)] + lines[j:])
+
+
+def merge_tags(text, olds):
+    """アプリの内容 text に、既存ファイル（olds）で足されたタグを後ろへ加える（重複なし）"""
+    mine = find_tags(text)
+    if not mine:
+        return text
+    tags = list(mine[2])
+    for old in olds:
+        found = find_tags(old)
+        tags += found[2] if found else []
+    return with_tags(text, list(dict.fromkeys(tags)))
+
+
+def same_content(current, text):
+    """タグの書き方（1行か、縦に並ぶ形か）や順番だけの違いは「同じ」とみなす"""
+    a, b = find_tags(current), find_tags(text)
+    if not a or not b:
+        return current == text
+    return set(a[2]) == set(b[2]) and with_tags(current, b[2]) == with_tags(text, b[2])
+
+
+def read_text(path):
+    """ファイルがなければ None。読めないときは例外（タグを消さないよう、上書きもしない）"""
+    try:
+        with open(path, encoding='utf-8') as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
 def write_files(files, state):
     """中身が違うときだけ書く。名前が変わったら前のファイルを移す。state は {"ID|種類": パス}"""
     written = 0
@@ -271,11 +355,14 @@ def write_files(files, state):
             os.replace(old, path)
             log(f'名前を変更：{os.path.basename(old)} → {os.path.basename(path)}')
         try:
-            with open(path, encoding='utf-8') as f:
-                same = f.read() == text
-        except OSError:
-            same = False
-        if not same:
+            current = read_text(path)
+            # 新しい名前のファイルが先にあって移せなかったときは、前のファイルのタグも引き継ぐ
+            previous = read_text(old) if old and old != path else None
+        except UnicodeDecodeError as e:
+            log(f'読めないファイルがあるため上書きしません：{os.path.basename(path)}（{e}）')
+            continue
+        text = merge_tags(text, [x for x in (current, previous) if x is not None])
+        if current is None or not same_content(current, text):
             tmp = path + '.tmp'
             with open(tmp, 'w', encoding='utf-8') as f:
                 f.write(text)

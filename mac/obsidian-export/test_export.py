@@ -96,6 +96,88 @@ class ExportTest(unittest.TestCase):
         with open(path, encoding='utf-8') as f:
             self.assertIn('Hello.', f.read())
 
+    # ---------- Vault 側で足されたタグ ----------
+    def put_tags(self, block):
+        """教材などの tags 行を、Vault 側で編集した形に書き換える"""
+        for _, _, path, _ in self.plan([EP]):
+            with open(path, encoding='utf-8') as f:
+                s = f.read()
+            i, j, _ = export.find_tags(s)
+            lines = s.split('\n')
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('\n'.join(lines[:i] + block + lines[j:]))
+
+    def read(self, ep, kind):
+        path = [p for _, k, p, _ in self.plan([ep]) if k == kind][0]
+        with open(path, encoding='utf-8') as f:
+            return f.read()
+
+    def test_vault_tags_survive_and_no_rewrite(self):
+        for block in (['tags: [ポッドキャスト, 教材, お金, 社会]'],
+                      ['tags:', '  - ポッドキャスト', '  - 教材', '  - お金', '  - 社会'],
+                      ['tags:', '- お金', '- "教材"', "- 'ポッドキャスト'", '- 社会']):
+            with self.subTest(block=block):
+                state = {}
+                export.write_files(self.plan([EP]), state)
+                self.put_tags(block)
+                before = self.read(EP, '要約')
+                materials = [f for f in self.plan([EP]) if f[1] != '文字起こし']
+                self.assertEqual(export.write_files(materials, state), 0)  # タグだけの違いなら書かない
+                self.assertEqual(self.read(EP, '要約'), before)
+
+    def test_vault_tags_merged_when_content_changes(self):
+        for block in (['tags: [ポッドキャスト, 教材, お金, "a, b"]'],
+                      ['tags:', '  - ポッドキャスト', '  - 教材', '  - お金', '  - "a, b"']):
+            with self.subTest(block=block):
+                state = {}
+                export.write_files(self.plan([EP]), state)
+                self.put_tags(block)
+                changed = dict(EP, theme='New theme ' + block[0])
+                export.write_files(self.plan([changed]), state)
+                t = self.read(changed, '要約')
+                self.assertIn('tags: [ポッドキャスト, 教材, お金, "a, b"]\npodstudy_id:', t)
+                self.assertIn('テーマ：New theme', t)
+                self.assertNotIn('Music business', t)  # タグ以外はアプリの内容
+                self.assertEqual(export.write_files(self.plan([changed]), state), 0)
+
+    def test_missing_app_tags_are_restored(self):
+        state = {}
+        export.write_files(self.plan([EP]), state)
+        self.put_tags(['tags: [お金]'])
+        export.write_files(self.plan([EP]), state)
+        self.assertIn('tags: [ポッドキャスト, 教材, お金]', self.read(EP, '要約'))
+
+    def test_vault_tags_follow_rename(self):
+        state = {}
+        export.write_files(self.plan([EP]), state)
+        self.put_tags(['tags:', '  - ポッドキャスト', '  - お金'])
+        renamed = dict(EP, title='New title')
+        export.write_files(self.plan([renamed]), state)
+        self.assertIn('tags: [ポッドキャスト, 教材, お金]', self.read(renamed, '要約'))
+        self.assertIn('tags: [ポッドキャスト, お金]', self.read(renamed, '文字起こし'))
+
+    def test_vault_tags_follow_rename_when_target_exists(self):
+        state = {}
+        export.write_files(self.plan([EP]), state)
+        self.put_tags(['tags: [ポッドキャスト, 教材, お金]'])
+        renamed = dict(EP, title='New title')
+        export.write_files(self.plan([renamed]), {})  # 新しい名前のファイルが先にある
+        export.write_files(self.plan([renamed]), state)
+        self.assertIn('tags: [ポッドキャスト, 教材, お金]', self.read(renamed, '要約'))
+
+    def test_unreadable_file_is_not_overwritten(self):
+        path = self.plan([EP])[0][2]
+        os.makedirs(os.path.dirname(path))
+        with open(path, 'wb') as f:
+            f.write(b'\xff\xfe broken')
+        self.assertEqual(export.write_files(self.plan([EP])[:1], {}), 0)
+        with open(path, 'rb') as f:
+            self.assertEqual(f.read(), b'\xff\xfe broken')
+
+    def test_body_tags_line_is_ignored(self):
+        self.assertIsNone(export.find_tags('# title\n\ntags: [x]\n'))
+        self.assertIsNone(export.find_tags('---\ntype: a\n---\ntags: [x]\n'))
+
     def test_config_paths_can_change(self):
         cfgfile = os.path.join(self.tmp.name, 'config.json')
         export.write_json(cfgfile, {'email': 'a@example.test', 'transcripts_dir': '~/elsewhere/t'})
