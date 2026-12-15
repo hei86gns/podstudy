@@ -182,6 +182,7 @@ h3 { font-size: calc(17px * var(--fs)); margin: 0; }
   background: var(--surface-2); color: var(--text-2); white-space: nowrap;
 }
 .chip.ellipsis { display: inline-block; } /* flex のままだと「…」が出ない */
+.chip.multi { white-space: normal; overflow-wrap: anywhere; max-width: 100%; border-radius: 12px; line-height: 1.45; } /* 長い説明は折り返して画面幅に収める */
 .chip.accent { background: var(--accent-soft); color: var(--accent); }
 .chip.good { background: var(--good-soft); color: var(--good); }
 .chip.bad { background: var(--bad-soft); color: var(--bad); }
@@ -455,7 +456,7 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
          変更は「データ＋送信待ちキュー」を1回の書き込みで保存し、
          オンライン時に Supabase と同期する。
    ================================================================== */
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.6.1';
 const CONFIG = Object.assign({
   supabaseUrl: 'https://disfgytjjflnlowywess.supabase.co',
   // anon キー（公開してよい種類）。データは RLS で本人の行だけに制限している
@@ -1431,13 +1432,13 @@ function viewEpisode() {
   loadEpisodeAudio(ep);
   const wrap = h('div');
   wrap.append(h('div', { class: 'ep-head', style: 'margin:4px 2px 12px;--show:' + showColor(ep.show) },
-    ep.show ? h('span', { class: 'chip show', style: 'margin-bottom:8px' }, ep.show) : null,
+    ep.show ? h('span', { class: 'chip show multi', style: 'margin-bottom:8px' }, ep.show) : null,
     h('h2', null, ep.title),
     h('div', { class: 'row wrap small muted', style: 'margin-top:6px;gap:6px 12px' },
       ep.published ? h('span', null, '公開 ' + fmtDate(ep.published)) : null,
       ep.listened ? h('span', null, '聴いた日 ' + fmtDate(ep.listened)) : null,
       ep.duration_min ? h('span', null, '約' + ep.duration_min + '分') : null,
-      ep.theme ? h('span', { class: 'chip' }, ep.theme) : null)));
+      ep.theme ? h('span', { class: 'chip multi' }, ep.theme) : null)));
   const tabs = [['summary', '要約'], ['vocab', '語彙'], ['transcript', '本文'], ['comp', '理解チェック'], ['discussion', 'ディスカッション'], ['more', 'その他']];
   wrap.append(h('div', { class: 'ep-dock' }, renderPlayer(ep),
     h('div', { class: 'subtabs', role: 'tablist' }, tabs.map(([k, l]) =>
@@ -1964,7 +1965,7 @@ function viewImport() {
   const inboxChoices = [...S.inbox.values()].filter(i => alive(i) && (i.status !== 'imported' || i.id === st.inboxId));
   const audioIn = h('input', { type: 'url', value: st.audio, placeholder: 'https://…mp3（任意）', 'aria-label': '音声URL', oninput: e => { st.audio = e.target.value.trim(); } });
   wrap.append(h('div', { class: 'card stack' },
-    h('div', { class: 'row' }, h('span', { class: 'chip accent' }, r.show), plan.isOverwrite ? h('span', { class: 'chip warn' }, '上書き') : h('span', { class: 'chip good' }, '新規')),
+    h('div', { class: 'row' }, h('span', { class: 'chip accent multi' }, r.show), plan.isOverwrite ? h('span', { class: 'chip warn' }, '上書き') : h('span', { class: 'chip good' }, '新規')),
     h('h2', null, r.title),
     h('dl', { class: 'kv' },
       h('dt', null, 'ID'), h('dd', null, r.id),

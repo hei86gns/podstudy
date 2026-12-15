@@ -318,3 +318,15 @@ test('BBC の http の音声URLは https に直して取り込み、再生でき
   const audio = await page.evaluate(id => window.podstudy.S.episodes.get(id).links.audio, ep.id);
   expect(audio).toBe('https://open.live.bbc.co.uk/mediaselector/6/redir/version/2.0/mediaset/audio-nondrm-download-rss/proto/https/vpid/p0test.mp3');
 });
+
+test('学習画面：長いテーマや番組名は折り返し、iPhone幅で横にはみ出さない', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const long = 'AI開発の安全性を重視して創業したAnthropicが、巨額の資金調達と事業拡大のはざまで「安全」と「成長」をどう両立させようとしているのかを、共同創業者の歩みから読み解く回';
+  await importEpisode(page, makeEpisode({ theme: long, show: 'Good Bad Billionaire / A Very Long Show Name That Keeps Going On And On' }));
+  const sizes = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, win: window.innerWidth }));
+  expect(sizes.doc).toBeLessThanOrEqual(sizes.win);
+  for (const sel of ['.ep-head .chip.multi >> nth=0', '.ep-head .chip.multi >> nth=1']) {
+    const box = await page.locator(sel).boundingBox();
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+  }
+});
