@@ -9,6 +9,11 @@
   4. 本文を Supabase に保存し、あとで箱を「文字起こし済み」にする
 を行う。
 
+2026-12-17 追加：広告なし版の音声
+  BBC などは取りに行くたびに長さの違う広告が入り、本文の時刻と再生中の音声がずれる。
+  * 広告なし版があれば、それで文字起こしする（以前の本文も1回ずつ作り直す）
+  * 広告なし版のリンク（数時間で切れる）を取り直して Supabase に入れる。アプリはそれで再生する
+
 * ログインは本人の podstudy アカウント（メール＋パスワード）。管理者の鍵は使わない。
   RLS により、本人のデータしか読めず・書けない。
 * 外部ライブラリは使わない（Python 標準ライブラリだけ）。
@@ -136,6 +141,52 @@ def secure_audio_url(url):
     if not url or not url.lower().startswith('http://'):
         return url
     return re.sub(r'(/mediaselector/.*/proto/)http(/)', r'\1https\2', 'https://' + url[7:])
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def _q(url, key):
+    v = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get(key)
+    return v[0] if v else None
+
+
+def clean_from_redirect(loc):
+    """転送先のURLから広告なし版を見つける。(url, 期限の秒) か None
+    * Triton（BBC）：広告を入れる版のURLの fu= に、広告なし版が入っている
+    * すでに広告なし版（mt=static で期限付き）に転送された場合は、それ自体"""
+    fu = _q(loc, 'fu')
+    if fu:
+        loc = fu
+    elif _q(loc, 'mt') != 'static':
+        return None
+    exp = _q(loc, 'Expires')
+    if not exp or not exp.isdigit():
+        return None
+    if loc.lower().startswith('http://'):
+        loc = 'https://' + loc[7:]
+    return loc, int(exp)
+
+
+def clean_audio(url):
+    """広告なし版の音声を探す（転送を1つずつたどる）。(url, 期限の秒) か (None, None)"""
+    url = secure_audio_url(url)
+    opener = urllib.request.build_opener(_NoRedirect)
+    for _ in range(8):
+        req = urllib.request.Request(url, method='HEAD', headers={'User-Agent': UA})
+        try:
+            with opener.open(req, timeout=HTTP_TIMEOUT):
+                return None, None          # 転送されずに音声に届いた（広告なし版はない）
+        except urllib.error.HTTPError as e:
+            if e.code not in (301, 302, 303, 307, 308) or not e.headers.get('Location'):
+                return None, None
+            url = urllib.parse.urljoin(url, e.headers['Location'])
+        found = clean_from_redirect(url)
+        if found:
+            return found
+    return None, None
 
 
 def parse_apple(url):
@@ -301,6 +352,35 @@ def merge_segments(segs, chunk_end):
     return out
 
 
+def audio_path(eid, source):
+    os.makedirs(os.path.join(DATA, 'audio'), exist_ok=True)
+    return os.path.join(DATA, 'audio', eid + ('.clean' if source == 'clean' else '') + '.mp3')
+
+
+def transcribe_audio(label, work, audio_url, source, mp3, progress):
+    """音声を取ってきて5分ずつ文字にする。終わった5分は work に残るので、止まっても続きから"""
+    if not (os.path.exists(mp3) and os.path.getsize(mp3) > 0):
+        url = clean_audio(audio_url)[0] if source == 'clean' else audio_url
+        if not url:
+            raise RuntimeError('広告なし版の音声が見つかりませんでした（次の回にやり直します）')
+        download(url, mp3)
+    wav = os.path.join(work, 'audio.wav')
+    to_wav(mp3, wav)
+    total = wav_seconds(wav)
+    n = max(1, int((total + CHUNK_SEC - 1) // CHUNK_SEC))
+    lines = []
+    for i in range(n):
+        cj = os.path.join(work, f'chunk-{i:03d}.json')
+        if os.path.exists(cj):
+            lines += read_json(cj, [])
+            continue
+        progress(i, n)
+        t = time.time()
+        lines += transcribe_chunk(wav, i * CHUNK_SEC, min(CHUNK_SEC, total - i * CHUNK_SEC), cj)
+        log(f'[{label}] {i + 1}/{n} 完了（{int(time.time() - t)}秒）')
+    return lines, total
+
+
 # ---------- 1件の処理 ----------
 def process(sb, item):
     iid = item['id']
@@ -313,29 +393,18 @@ def process(sb, item):
         write_json(os.path.join(work, 'meta.json'), meta)
     log(f'[{iid}] {meta["show"]} / {meta["title"]}')
 
-    os.makedirs(os.path.join(DATA, 'audio'), exist_ok=True)
-    mp3 = os.path.join(DATA, 'audio', meta['id'] + '.mp3')
-    download(meta['audio'], mp3)
-    wav = os.path.join(work, 'audio.wav')
-    to_wav(mp3, wav)
-
-    total = wav_seconds(wav)
-    n = max(1, int((total + CHUNK_SEC - 1) // CHUNK_SEC))
-    lines = []
-    for i in range(n):
-        cj = os.path.join(work, f'chunk-{i:03d}.json')
-        if os.path.exists(cj):
-            lines += read_json(cj, [])
-            continue
-        sb.rpc('pod_nas_note', {'p_inbox_id': iid, 'p_status': 'pending', 'p_note': f'文字起こし中 {int(i * 100 / n)}%'})
-        t = time.time()
-        lines += transcribe_chunk(wav, i * CHUNK_SEC, min(CHUNK_SEC, total - i * CHUNK_SEC), cj)
-        log(f'[{iid}] {i + 1}/{n} 完了（{int(time.time() - t)}秒）')
+    # どの音声で文字にするかは最初に1回だけ決める（途中から別の音声にすると時刻が合わない）
+    if 'source' not in meta:
+        started = os.path.exists(os.path.join(work, 'audio.wav')) or os.path.exists(audio_path(meta['id'], 'original'))
+        meta['source'] = 'original' if started else ('clean' if clean_audio(meta['audio'])[0] else 'original')
+        write_json(os.path.join(work, 'meta.json'), meta)
+    progress = lambda i, n: sb.rpc('pod_nas_note', {'p_inbox_id': iid, 'p_status': 'pending', 'p_note': f'文字起こし中 {int(i * 100 / n)}%'})
+    lines, total = transcribe_audio(iid, work, meta['audio'], meta['source'], audio_path(meta['id'], meta['source']), progress)
 
     if not lines:
         raise Permanent('音声から文字を起こせませんでした（無音・英語以外の可能性）')
     episode = {'id': meta['id'], 'show': meta['show'], 'title': meta['title'], 'published': meta['published'],
-               'duration_min': meta.get('duration_min') or round(total / 60),
+               'duration_min': meta.get('duration_min') or round(total / 60), 'transcript_source': meta['source'],
                'links': {'episode': meta.get('episode_url') or item['url'], 'audio': secure_audio_url(meta['audio'])}}
     stored = sb.rpc('pod_nas_store', {'p_inbox_id': iid, 'p_episode': episode, 'p_transcript': lines})
     write_transcript_text(meta, lines)
@@ -350,6 +419,52 @@ def write_transcript_text(meta, lines):
         f.write(f'{meta["show"]}\n{meta["title"]}\n{meta.get("published") or ""}\n\n')
         for x in lines:
             f.write(f'[{int(x["t"] // 60)}:{int(x["t"] % 60):02d}] {x["text"]}\n')
+
+
+# ---------- 広告なし版 ----------
+def refresh_audio_links(sb):
+    """広告なし版のリンクを取り直す（切れる3時間前から）。ない回は1日後にまた確かめる"""
+    for ep in sb.rpc('pod_nas_audio_targets', {}) or []:
+        try:
+            url, exp = clean_audio(ep['audio'])
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            log(f'[{ep["id"]}] 広告なし版のリンクを取れませんでした: {e}')
+            continue
+        expires = datetime.fromtimestamp(exp if url else time.time() + 86400, timezone.utc).isoformat()
+        sb.rpc('pod_nas_set_audio_link', {'p_episode_id': ep['id'], 'p_url': url, 'p_expires': expires})
+
+
+def retext_one(sb, attempts):
+    """以前の本文を、広告なし版で1回分だけ作り直す（時間がかかるので1回に1件）"""
+    for ep in sb.rpc('pod_nas_retext_list', {}) or []:
+        eid, key = ep['id'], 're:' + ep['id']
+        try:
+            if not clean_audio(ep['audio'])[0]:
+                sb.rpc('pod_nas_retext', {'p_episode_id': eid, 'p_transcript': None, 'p_source': 'original'})
+                continue
+            log(f'[{eid}] 本文を広告なし版で作り直します')
+            work = os.path.join(DATA, 'work', 're-' + re.sub(r'[^A-Za-z0-9_-]', '_', eid))
+            os.makedirs(work, exist_ok=True)
+            lines, _ = transcribe_audio(eid, work, ep['audio'], 'clean', audio_path(eid, 'clean'), lambda i, n: None)
+            sb.rpc('pod_nas_retext', {'p_episode_id': eid, 'p_transcript': lines or None,
+                                      'p_source': 'clean' if lines else 'original'})
+            if lines:
+                write_transcript_text(ep, lines)
+            old = audio_path(eid, 'original')
+            if os.path.exists(old):
+                os.remove(old)               # 広告入りの古い音声は使わないので消す
+            shutil.rmtree(work, ignore_errors=True)
+            attempts.pop(key, None)
+            log(f'[{eid}] 作り直しました（{len(lines)}行）')
+        except (urllib.error.URLError, RuntimeError, OSError, ValueError) as e:
+            attempts[key] = attempts.get(key, 0) + 1
+            log(f'[{eid}] 作り直しに失敗 {attempts[key]}/{MAX_ATTEMPTS}: {e}')
+            if attempts[key] >= MAX_ATTEMPTS:   # あきらめて今の本文のまま
+                sb.rpc('pod_nas_retext', {'p_episode_id': eid, 'p_transcript': None, 'p_source': 'original'})
+                attempts.pop(key, None)
+        finally:
+            write_json(os.path.join(DATA, 'attempts.json'), attempts)
+        return
 
 
 # ---------- くり返し ----------
@@ -374,6 +489,10 @@ def cycle(sb, attempts):
                 attempts.pop(iid, None)
         finally:
             write_json(os.path.join(DATA, 'attempts.json'), attempts)
+    refresh_audio_links(sb)
+    if not items:
+        retext_one(sb, attempts)
+        refresh_audio_links(sb)
 
 
 def main():

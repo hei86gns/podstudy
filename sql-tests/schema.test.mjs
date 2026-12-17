@@ -55,7 +55,7 @@ test('schema.sql は2回実行してもエラーにならない', async () => {
 
 test('全テーブルで RLS が有効', async () => {
   const r = await db.query(`select relname, relrowsecurity from pg_class where relname like 'pod\\_%' and relkind = 'r' order by relname`);
-  assert.equal(r.rows.length, 5);
+  assert.equal(r.rows.length, 6);
   for (const row of r.rows) assert.equal(row.relrowsecurity, true, row.relname);
 });
 
@@ -267,4 +267,67 @@ test('NAS：本文だけ後から入れる回が失敗したら「本文：」�
   assert.equal(ib.status, 'imported');
   assert.equal(ib.note, '本文：音声が見つかりません');
   assert.ok(!(await nasList(ALICE)).some(x => x.id === 'ted-2'));
+});
+
+test('広告なし版：リンクの取り直し対象・保存・アプリへの受け渡し（期限と本人の分だけ）', async () => {
+  const id = 'bbc-show-2026-12-01-ads';
+  await push(ALICE, [{ table: 'pod_episodes', row: episode({ id, links: { audio: 'https://open.live.bbc.co.uk/x.mp3' }, imported_at: t(100), updated_at: t(100) }) }]);
+  const targets = () => rpc(ALICE, 'select public.pod_nas_audio_targets() as r');
+  const setLink = (user, url, hours) => rpc(user, `select public.pod_nas_set_audio_link($1, $2, now() + $3::float8 * interval '1 hour') as r`, [id, url, hours]);
+  const link = user => rpc(user, 'select public.pod_audio_link($1) as r', [id]);
+  assert.ok((await targets()).some(x => x.id === id && x.audio === 'https://open.live.bbc.co.uk/x.mp3'));
+  await assert.rejects(setLink(ALICE, 'http://clean.test/a.mp3', 6), /https/);
+  assert.equal(await setLink(ALICE, 'https://clean.test/a.mp3', 6), true);
+  assert.ok(!(await targets()).some(x => x.id === id));            // 6時間もつので取り直さない
+  assert.equal(await link(ALICE), 'https://clean.test/a.mp3');
+  assert.equal(await link(BOB), null);                             // 他人には見えない
+  await setLink(ALICE, 'https://clean.test/b.mp3', 2);
+  assert.ok((await targets()).some(x => x.id === id));             // あと3時間を切ったら取り直す
+  assert.equal(await link(ALICE), 'https://clean.test/b.mp3');
+  await setLink(ALICE, 'https://clean.test/c.mp3', 0.5);
+  assert.equal(await link(ALICE), null);                           // あと1時間を切ったリンクはアプリに渡さない
+  await setLink(ALICE, null, 24);
+  assert.equal(await link(ALICE), null);                           // 広告なし版がない回
+  const r = await as(BOB, async () => (await db.query('select * from public.pod_audio_links')).rows);
+  assert.equal(r.length, 0);
+});
+
+test('広告なし版：本文の作り直し。どの音声から作ったかを記録し、作り直した本文は端末に届く', async () => {
+  const id = 'bbc-show-2026-12-02-retext';
+  await push(ALICE, [{ table: 'pod_episodes', row: episode({ id, links: { audio: 'https://open.live.bbc.co.uk/y.mp3' }, imported_at: t(100), updated_at: t(100) }) }]);
+  await push(ALICE, [{ table: 'pod_inbox', row: { id: 'nas-re', url: 'https://podcasts.apple.com/re', status: 'imported', episode_id: id, created_at: t(5), updated_at: t(100) } }]);
+  assert.equal(await nasStore(ALICE, 'nas-re', nasEp({ id }), TR), true);   // 以前の NAS（どの音声か記録なし）
+  await new Promise(r => setTimeout(r, 5));
+  const list = user => rpc(user, 'select public.pod_nas_retext_list() as r');
+  const retext = (tr, src) => rpc(ALICE, 'select public.pod_nas_retext($1, $2::jsonb, $3) as r', [id, tr && JSON.stringify(tr), src]);
+  assert.ok((await list(ALICE)).some(x => x.id === id));
+  assert.ok(!(await list(BOB)).some(x => x.id === id));
+  await assert.rejects(retext(null, 'bad'), /bad source/);
+  const before = (await pull(ALICE)).pod_episodes.find(x => x.id === id);
+  const NEW = [{ t: 0, text: 'Clean start.' }];
+  assert.equal(await retext(NEW, 'clean'), true);
+  const after = (await pull(ALICE)).pod_episodes.find(x => x.id === id);
+  assert.deepEqual(after.transcript, NEW);
+  assert.equal(after.transcript_source, 'clean');
+  assert.ok(new Date(after.transcript_updated_at) > new Date(before.transcript_updated_at));
+  assert.ok(!(await list(ALICE)).some(x => x.id === id));          // もう対象ではない
+  assert.equal(await retext(TR, 'clean'), false);                  // 2回目は書かない
+  // 広告なし版がない回は「配信どおり」と記録するだけで、本文は変えない
+  const id2 = 'ted-show-2026-12-02-keep';
+  await push(ALICE, [{ table: 'pod_episodes', row: episode({ id: id2, links: { audio: 'https://acast.test/z.mp3' }, imported_at: t(100), updated_at: t(100) }) }]);
+  await push(ALICE, [{ table: 'pod_inbox', row: { id: 'nas-keep', url: 'https://podcasts.apple.com/keep', status: 'imported', episode_id: id2, created_at: t(6), updated_at: t(100) } }]);
+  assert.equal(await nasStore(ALICE, 'nas-keep', nasEp({ id: id2 }), TR), true);
+  assert.equal(await rpc(ALICE, 'select public.pod_nas_retext($1, null, $2) as r', [id2, 'original']), true);
+  const kept = (await pull(ALICE)).pod_episodes.find(x => x.id === id2);
+  assert.deepEqual(kept.transcript, TR);
+  assert.equal(kept.transcript_source, 'original');
+});
+
+test('広告なし版：NAS が最初から広告なし版で作った本文は、作り直しの対象にならない', async () => {
+  const id = 'bbc-show-2026-12-03-fresh';
+  await push(ALICE, [{ table: 'pod_inbox', row: { id: 'nas-fresh', url: 'https://podcasts.apple.com/fresh', status: 'pending', created_at: t(7), updated_at: t(7) } }]);
+  assert.equal(await nasStore(ALICE, 'nas-fresh', nasEp({ id, transcript_source: 'clean', links: { audio: 'https://open.live.bbc.co.uk/f.mp3' } }), TR), true);
+  const ep = (await pull(ALICE)).pod_episodes.find(x => x.id === id);
+  assert.equal(ep.transcript_source, 'clean');
+  assert.ok(!(await rpc(ALICE, 'select public.pod_nas_retext_list() as r')).some(x => x.id === id));
 });

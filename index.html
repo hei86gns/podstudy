@@ -319,10 +319,6 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
 .transcript p { margin: 0 0 12px; }
 .transcript .seg-line { display: flex; gap: 10px; padding: 6px 8px; margin: 0 -8px; border-radius: 10px; transition: background .2s; }
 .transcript .seg-line.now { background: var(--accent-soft); }
-/* 「今ここ」で合わせるあいだは、行をタップできることを見せる */
-.transcript.aligning .seg-line { cursor: pointer; box-shadow: inset 0 0 0 1px var(--line); margin-bottom: 4px; }
-.sync-note { display: flex; align-items: center; gap: 8px; margin: 0 2px 10px; }
-.sync-note button { background: none; border: none; padding: 4px 2px; color: var(--accent); font-weight: 700; font-size: inherit; }
 /* 本文の「上へ」「今の場所へ」ボタン */
 .ep-fabs {
   position: fixed; z-index: 24; right: max(16px, calc(50% - 372px));
@@ -334,12 +330,6 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
   background: var(--surface); color: var(--text); font-size: calc(14px * var(--fs)); font-weight: 700;
   box-shadow: 0 6px 20px rgba(0,0,0,.16);
 }
-.ep-fabs .fab-hint {
-  max-width: min(320px, calc(100vw - 32px)); padding: 10px 14px; border-radius: 14px;
-  background: var(--text); color: var(--bg); font-size: calc(14px * var(--fs)); font-weight: 700; line-height: 1.4;
-  box-shadow: 0 6px 20px rgba(0,0,0,.2);
-}
-.ep-fabs .fab-hint[hidden] { display: none; }
 .ep-fabs button.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 .transcript .ts {
   flex: none; min-width: calc(52px * var(--fs)); height: calc(26px * var(--fs)); padding: 0 6px; border-radius: 8px; border: 1px solid var(--line);
@@ -466,7 +456,7 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
          変更は「データ＋送信待ちキュー」を1回の書き込みで保存し、
          オンライン時に Supabase と同期する。
    ================================================================== */
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 const CONFIG = Object.assign({
   supabaseUrl: 'https://disfgytjjflnlowywess.supabase.co',
   // anon キー（公開してよい種類）。データは RLS で本人の行だけに制限している
@@ -499,8 +489,6 @@ const uid = (p = '') => p + Date.now().toString(36) + Math.random().toString(36)
 const norm = s => String(s ?? '').normalize('NFKC').toLowerCase();
 const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-/** ずれの秒数：音声が本文より遅れていれば「音声が32秒遅れ」 */
-const fmtShift = d => Math.abs(d) < 1 ? 'ずれなし' : `音声が${Math.round(Math.abs(d))}秒${d > 0 ? '遅れ' : '先'}`;
 const fmtTime = s => { s = Math.max(0, Math.floor(s || 0)); const m = Math.floor(s / 60), r = s % 60; return `${m}:${String(r).padStart(2, '0')}`; };
 const fmtDate = s => s ? String(s).slice(0, 10).replace(/-/g, '/') : '';
 const fmtDateTime = s => { if (!s) return '—'; const d = new Date(toMs(s)); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -790,13 +778,14 @@ async function applyRemote(data) {
         next = Object.assign({}, remote, { k });
         if (table === 'pod_episodes' && local && remote.transcript == null && local.transcript != null) {
           next.transcript = local.transcript; next.transcript_updated_at = local.transcript_updated_at;
+          next.transcript_source = local.transcript_source;
         }
       }
       if (table === 'pod_episodes' && remote.transcript != null) {
         const base = next || local;
         if (base && (base.transcript == null || toMs(remote.transcript_updated_at) >= toMs(base.transcript_updated_at))) {
-          if (JSON.stringify(base.transcript) !== JSON.stringify(remote.transcript)) {
-            next = Object.assign({}, base, { transcript: remote.transcript, transcript_updated_at: remote.transcript_updated_at, k });
+          if (JSON.stringify(base.transcript) !== JSON.stringify(remote.transcript) || (base.transcript_source || null) !== (remote.transcript_source || null)) {
+            next = Object.assign({}, base, { transcript: remote.transcript, transcript_updated_at: remote.transcript_updated_at, transcript_source: remote.transcript_source, k });
           }
         }
       }
@@ -1308,19 +1297,50 @@ function secureAudioUrl(u) {
   if (typeof u !== 'string' || !/^http:\/\//i.test(u)) return u;
   return ('https://' + u.slice(7)).replace(/(\/mediaselector\/.*\/proto\/)http(\/)/, '$1https$2');
 }
-const audioUrlOf = ep => secureAudioUrl(ep && ep.links && ep.links.audio) || null;
+/* 広告なし版の音声（BBC など）。配信どおりの音声は取りに行くたびに長さの違う広告が入り、本文の時刻とずれる。
+   NAS が広告なし版で文字起こしし、数時間もつ広告なし版のリンクを Supabase に入れておく。
+   本文を広告なし版から作った回（transcript_source = 'clean'）だけ、そのリンクで再生する */
+const cleanLinks = new Map(); // epId → { url, until }
+const usesClean = ep => !!(ep && ep.transcript_source === 'clean');
+function cleanUrlOf(ep) {
+  const c = usesClean(ep) && cleanLinks.get(ep.id);
+  return c && c.url && Date.now() < c.until ? c.url : null;
+}
+const audioUrlOf = ep => cleanUrlOf(ep) || secureAudioUrl(ep && ep.links && ep.links.audio) || null;
+/** 広告なし版のリンクを Supabase から取る。まだ再生を始めていなければ、その音声に切り替える */
+async function fetchCleanLink(ep) {
+  if (!usesClean(ep) || !navigator.onLine || !sync.user || cleanUrlOf(ep)) return;
+  const prev = cleanLinks.get(ep.id);
+  if (prev && Date.now() < prev.retryAt) return;
+  try {
+    const { data, error } = await withTimeout(getClient().rpc('pod_audio_link', { p_episode_id: ep.id }));
+    if (error) throw error;
+    const url = typeof data === 'string' && /^https:\/\//.test(data) ? data : null;
+    // サーバーは「あと1時間以上もつ」リンクだけ返す。端末では50分だけ使う
+    cleanLinks.set(ep.id, { url, until: Date.now() + 50 * 60e3, retryAt: Date.now() + 10 * 60e3 });
+  } catch (e) {
+    console.warn('clean link', e);
+    cleanLinks.set(ep.id, { url: null, until: 0, retryAt: Date.now() + 60e3 });
+    return;
+  }
+  const url = cleanUrlOf(ep);
+  if (url && player.epId === ep.id && audio.paused && audio.currentTime === 0 && audio.src !== url) {
+    player.epId = null;
+    loadEpisodeAudio(ep);
+  }
+  if (route.name === 'episode' && route.id === ep.id) updatePlayerUi();
+}
 function loadEpisodeAudio(ep) {
   const url = audioUrlOf(ep);
   if (player.epId === ep.id) return;
   if (!url || !isHttpsUrl(url)) return;
   if (!audio.paused && player.epId) return; // 別の回を再生中なら勝手に切り替えない
   player.epId = ep.id;
-  clearSync(); // 読み込み直すと広告が変わるので、前の合わせは使えない
   audio.src = url;
   audio.playbackRate = player.rate;
   if ('mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({ title: ep.title, artist: ep.show || 'podstudy', artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] });
-    navigator.mediaSession.setActionHandler('play', () => audio.play());
+    navigator.mediaSession.setActionHandler('play', () => playEpisode(ep));
     navigator.mediaSession.setActionHandler('pause', () => audio.pause());
     navigator.mediaSession.setActionHandler('seekbackward', () => seekBy(-15));
     navigator.mediaSession.setActionHandler('seekforward', () => seekBy(30));
@@ -1330,7 +1350,16 @@ function playEpisode(ep, at) {
   if (player.epId !== ep.id) { audio.pause(); player.epId = null; loadEpisodeAudio(ep); }
   if (player.epId !== ep.id) return;
   if (at != null) audio.currentTime = at;
-  audio.play().catch(() => toast('再生できませんでした（電波やURLを確認してください）'));
+  audio.play().catch(() => {
+    // 長く止めている間に音声のリンクが切れた・iPhone が音声を手放した → 同じ位置から読み込み直して再生
+    const pos = at != null ? at : audio.currentTime;
+    const url = audioUrlOf(ep);
+    if (!url || !isHttpsUrl(url)) return toast('再生できませんでした（電波やURLを確認してください）');
+    audio.src = url;
+    audio.playbackRate = player.rate;
+    if (pos > 0) audio.addEventListener('loadedmetadata', () => { audio.currentTime = pos; }, { once: true });
+    audio.play().catch(() => toast('再生できませんでした（電波やURLを確認してください）'));
+  });
 }
 function seekBy(sec) { if (!player.epId) return; audio.currentTime = Math.max(0, Math.min((audio.duration || Infinity), audio.currentTime + sec)); }
 function setRate(r) { player.rate = r; audio.playbackRate = r; localStorage.setItem('podstudy.rate', String(r)); }
@@ -1347,35 +1376,24 @@ function updateMini() {
   btn.setAttribute('aria-label', audio.paused ? '再生' : '一時停止');
 }
 ['play', 'pause', 'ended', 'loadedmetadata', 'emptied'].forEach(ev => audio.addEventListener(ev, () => { updateMini(); updatePlayerUi(); }));
+/* ロック画面のプレーヤー：再生中か止まっているか・位置を iPhone に伝える（伝えないと、ロック画面の再生ボタンが効かないことがある） */
+function updateMediaSession() {
+  if (!('mediaSession' in navigator)) return;
+  try {
+    navigator.mediaSession.playbackState = !player.epId ? 'none' : audio.paused ? 'paused' : 'playing';
+    if (navigator.mediaSession.setPositionState && Number.isFinite(audio.duration) && audio.duration > 0) {
+      navigator.mediaSession.setPositionState({ duration: audio.duration, playbackRate: audio.playbackRate || 1, position: Math.min(audio.currentTime, audio.duration) });
+    }
+  } catch (e) { /* 対応していない端末では何もしない */ }
+}
+['play', 'pause', 'ended', 'loadedmetadata', 'seeked', 'ratechange'].forEach(ev => audio.addEventListener(ev, updateMediaSession));
 audio.addEventListener('timeupdate', () => { updatePlayerUi(true); onTranscriptTime(); });
 audio.addEventListener('seeked', () => onTranscriptTime());
 let updatePlayerUi = () => {};
 let onTranscriptTime = () => {}; // 本文タブを開いている間だけ、今の行を追いかける
 let updateFabs = () => {};       // 「上へ」「今の場所へ」ボタンの表示
 /** 本文の自動スクロール。指で動かしたら止め、「今の場所へ」で再開する */
-const tsync = { key: null, follow: true, align: false };
-/** 音声と本文のずれの補正。広告の長さは読み込むたびに変わるので、いま読み込んでいる音声の間だけ覚える。
- *  anchors：{ a: 音声の時刻, d: 音声 − 本文 } を a の小さい順に。その時刻から先は d だけずらして読む */
-const audioShift = { epId: null, anchors: [] };
-const syncAnchors = epId => (audioShift.epId === epId ? audioShift.anchors : []);
-/** 音声の時刻 → 本文の時刻 */
-function audioToText(epId, a) {
-  let d = 0;
-  for (const x of syncAnchors(epId)) { if (x.a <= a + 0.5) d = x.d; else break; }
-  return a - d;
-}
-/** 本文の時刻 → 音声の時刻 */
-function textToAudio(epId, t) {
-  let d = 0;
-  for (const x of syncAnchors(epId)) { if (x.a - x.d <= t + 0.5) d = x.d; else break; }
-  return Math.max(0, t + d);
-}
-/** 「今ここ」：いま聞こえている音声の時刻 a が、本文の時刻 t の行だと覚える（近くの古い合わせは置き換え） */
-function addSyncAnchor(epId, a, t) {
-  if (audioShift.epId !== epId) { audioShift.epId = epId; audioShift.anchors = []; }
-  audioShift.anchors = audioShift.anchors.filter(x => Math.abs(x.a - a) > 5).concat({ a, d: a - t }).sort((p, q) => p.a - q.a);
-}
-function clearSync() { audioShift.epId = null; audioShift.anchors = []; }
+const tsync = { key: null, follow: true };
 
 /* ==================================================================
    画面（ルーター）
@@ -1465,6 +1483,7 @@ function viewEpisode() {
   if (!ep || !alive(ep) || !ep.imported_at) return h('div', { class: 'empty' }, h('p', null, 'エピソードが見つかりません'), h('a', { class: 'btn', href: '#/list' }, '一覧へ'));
   $('#page-title').textContent = ep.show || '';
   loadEpisodeAudio(ep);
+  fetchCleanLink(ep);
   const wrap = h('div');
   wrap.append(h('div', { class: 'ep-head', style: 'margin:4px 2px 12px;--show:' + showColor(ep.show) },
     ep.show ? h('span', { class: 'chip show multi', style: 'margin-bottom:8px' }, ep.show) : null,
@@ -1483,23 +1502,10 @@ function viewEpisode() {
   // 長い画面で使う「上へ」「今の場所へ」
   const toNow = h('button', { class: 'primary', hidden: true, onclick: () => { tsync.follow = true; onTranscriptTime({ jump: true }); updateFabs(); } }, '▶ 今の場所へ');
   const toTop = h('button', { hidden: true, 'aria-label': 'いちばん上へ', onclick: () => { tsync.follow = false; window.scrollTo({ top: 0, behavior: 'smooth' }); updateFabs(); } }, '↑ 上へ');
-  const align = h('button', { onclick: () => {
-    tsync.align = !tsync.align;
-    const card = document.querySelector('.transcript');
-    if (card) card.classList.toggle('aligning', tsync.align);
-    updateFabs();
-  } });
-  const alignHint = h('div', { class: 'fab-hint', hidden: true }, 'いま聞こえている英文の行をタップ');
-  wrap.append(h('div', { class: 'ep-fabs' }, alignHint, align, toNow, toTop));
+  wrap.append(h('div', { class: 'ep-fabs' }, toNow, toTop));
   updateFabs = () => {
     const playingHere = player.epId === ep.id && (!audio.paused || audio.currentTime > 0);
-    const timed = route.tab === 'transcript' && transcriptLines(ep.transcript).some(x => x.t != null);
-    if (!(timed && playingHere)) tsync.align = false;
-    align.hidden = !(timed && playingHere);
-    align.textContent = tsync.align ? '✕ やめる' : '🎯 今ここ';
-    alignHint.hidden = !tsync.align;
-    align.classList.toggle('primary', tsync.align);
-    toNow.hidden = tsync.align || !(route.tab === 'transcript' && playingHere && !tsync.follow && transcriptLines(ep.transcript).length);
+    toNow.hidden = !(route.tab === 'transcript' && playingHere && !tsync.follow && transcriptLines(ep.transcript).length);
     toTop.hidden = window.scrollY < 600;
   };
   return wrap;
@@ -1583,25 +1589,9 @@ function epTranscript(ep) {
   const terms = vocabOf(ep.id).flatMap(v => termPatterns(v.term));
   const canSeek = player.epId === ep.id || isHttpsUrl(audioUrlOf(ep));
   const segs = [];
-  // 「今ここ」で行をタップ → その行が今の音声の位置だと覚えて、ハイライトを合わせ直す
-  const alignTo = t => {
-    if (!tsync.align || player.epId !== ep.id) return false;
-    addSyncAnchor(ep.id, audio.currentTime, t);
-    tsync.align = false; tsync.follow = true;
-    toast('音声と本文を合わせました');
-    rerender();
-    onTranscriptTime({ jump: true });
-    return true;
-  };
-  const anchors = syncAnchors(ep.id);
-  const note = anchors.length ? h('div', { class: 'sync-note small muted' },
-    h('span', { class: 'grow' }, '🎯 音声に合わせて表示中（' + fmtShift(anchors[anchors.length - 1].d) + '）'),
-    h('button', { onclick: () => { clearSync(); rerender(); onTranscriptTime({ jump: true }); } }, '元に戻す')) : null;
-  const card = h('div', { class: 'card transcript' + (tsync.align ? ' aligning' : ''), lang: 'en' }, lines.map(x => {
+  const card = h('div', { class: 'card transcript', lang: 'en' }, lines.map(x => {
     if (x.t == null) return h('p', null, highlight(x.text, terms));
-    const el = h('div', { class: 'seg-line', onclick: () => alignTo(x.t) },
-      h('button', { class: 'ts', disabled: !canSeek, 'aria-label': fmtTime(x.t) + 'から再生', onclick: e => { if (tsync.align) return; e.stopPropagation(); tsync.follow = true; playEpisode(ep, textToAudio(ep.id, x.t)); rerender(); } }, fmtTime(x.t)),
-      h('div', null, highlight(x.text, terms)));
+    const el = h('div', { class: 'seg-line' }, h('button', { class: 'ts', disabled: !canSeek, 'aria-label': fmtTime(x.t) + 'から再生', onclick: () => { tsync.follow = true; playEpisode(ep, x.t); rerender(); } }, fmtTime(x.t)), h('div', null, highlight(x.text, terms)));
     segs.push({ t: x.t, el });
     return el;
   }));
@@ -1614,8 +1604,7 @@ function epTranscript(ep) {
     if (player.epId !== ep.id || !segs.length) return;
     // 今の時刻より前で、いちばん後ろの行
     let lo = 0, hi = segs.length - 1, i = -1;
-    const now = audioToText(ep.id, audio.currentTime);
-    while (lo <= hi) { const m = (lo + hi) >> 1; if (segs[m].t <= now + 0.25) { i = m; lo = m + 1; } else hi = m - 1; }
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (segs[m].t <= audio.currentTime + 0.25) { i = m; lo = m + 1; } else hi = m - 1; }
     const next = i >= 0 ? segs[i].el : null;
     const changed = next !== cur;
     if (changed) { if (cur) cur.classList.remove('now'); if (next) next.classList.add('now'); cur = next; }
@@ -1623,7 +1612,7 @@ function epTranscript(ep) {
     if (cur && tsync.follow && moved && (o.jump || (o.initial ? fresh : changed))) scrollLineIntoView(cur, !o.initial);
     updateFabs();
   };
-  return note ? h('div', null, note, card) : card;
+  return card;
 }
 /** 今の行を、上に残るプレーヤーのすぐ下（画面の上から3分の1くらい）に合わせる */
 function scrollLineIntoView(el, smooth) {
@@ -2215,7 +2204,7 @@ async function main() {
   syncNow();
 }
 // テストや調べもの用（画面の操作とは無関係）
-window.podstudy = { guessTedTranscriptUrl, S, sync, audio, audioShift, syncNow, applyRemote, validateEpisode, extractJson, planImport, doImport, buildQuiz, episodeMarkdown, mdFileName, searchEpisodes, claudeMaterialPrompt, version: APP_VERSION, ready: null };
+window.podstudy = { guessTedTranscriptUrl, S, sync, audio, syncNow, applyRemote, validateEpisode, extractJson, planImport, doImport, buildQuiz, episodeMarkdown, mdFileName, searchEpisodes, claudeMaterialPrompt, version: APP_VERSION, ready: null };
 window.podstudy.ready = main();
 </script>
 </body>

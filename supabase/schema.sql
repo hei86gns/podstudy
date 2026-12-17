@@ -100,6 +100,27 @@ create table if not exists public.pod_inbox (
   primary key (user_id, id)
 );
 
+-- 2026-12-17 追加：本文をどの音声から作ったか
+--   'clean' = 広告なし版の音声 / 'original' = 配信どおりの音声（広告が入ることがある）/ null = 未確認
+alter table public.pod_episodes add column if not exists transcript_source text;
+
+-- 2026-12-17 追加：広告なし版の音声のリンク（BBC など）。リンクは数時間で切れるので、NAS が取り直して入れる。
+-- アプリは本文を広告なし版から作った回だけ、このリンクで再生する（本文の時刻と音声がぴったり合う）
+create table if not exists public.pod_audio_links (
+  user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  episode_id  text not null,
+  url         text,                 -- null = この回には広告なし版がない
+  expires_at  timestamptz not null, -- この時刻まで使える（ない回は、次に確かめる時刻）
+  updated_at  timestamptz not null default now(),
+  primary key (user_id, episode_id)
+);
+alter table public.pod_audio_links enable row level security;
+drop policy if exists pod_audio_links_own_rows on public.pod_audio_links;
+create policy pod_audio_links_own_rows on public.pod_audio_links for all to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+revoke all on public.pod_audio_links from anon;
+grant select, insert, update, delete on public.pod_audio_links to authenticated;
+
 -- 差分取得（synced_at > 前回）を速くする索引
 create index if not exists pod_episodes_sync_idx     on public.pod_episodes     (user_id, synced_at);
 create index if not exists pod_vocab_sync_idx        on public.pod_vocab        (user_id, synced_at);
@@ -374,13 +395,14 @@ begin
     p_episode->>'id');
 
   insert into pod_episodes as t
-    (user_id, id, show, title, published, duration_min, links, transcript, transcript_updated_at, imported_at, updated_at)
+    (user_id, id, show, title, published, duration_min, links, transcript, transcript_updated_at, transcript_source, imported_at, updated_at)
   values
     (uid, ep_id, p_episode->>'show', p_episode->>'title', (p_episode->>'published')::date,
      (p_episode->>'duration_min')::integer, coalesce(p_episode->'links', '{}'::jsonb),
-     p_transcript, now(), null, now())
+     p_transcript, now(), p_episode->>'transcript_source', null, now())
   on conflict (user_id, id) do update set
     transcript = excluded.transcript, transcript_updated_at = excluded.transcript_updated_at,
+    transcript_source = excluded.transcript_source,
     links = case when coalesce(t.links->>'audio', '') = '' and coalesce(excluded.links->>'audio', '') <> ''
                  then t.links || jsonb_build_object('audio', excluded.links->'audio') else t.links end,
     updated_at = case when coalesce(t.links->>'audio', '') = '' and coalesce(excluded.links->>'audio', '') <> ''
@@ -405,3 +427,102 @@ grant execute on function public.pod_nas_needs_text(public.pod_inbox) to authent
 grant execute on function public.pod_nas_list() to authenticated;
 grant execute on function public.pod_nas_note(text, text, text) to authenticated;
 grant execute on function public.pod_nas_store(text, jsonb, jsonb) to authenticated;
+
+-- =====================================================================
+-- 2026-12-17 追加：広告なし版の音声
+-- BBC などは取りに行くたびに長さの違う広告が入るため、本文の時刻と再生中の音声がずれる。
+-- NAS が広告なし版で文字起こしし、広告なし版のリンクを取り直し続ける。
+-- =====================================================================
+
+-- 広告なし版のリンクを取り直す回（リンクがない・あと3時間で切れる）
+create or replace function public.pod_nas_audio_targets()
+returns jsonb
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'audio', e.links->>'audio') order by e.id), '[]'::jsonb)
+  from pod_episodes e
+  where e.user_id = auth.uid() and e.deleted_at is null and coalesce(e.links->>'audio', '') <> ''
+    and not exists (select 1 from pod_audio_links a
+                     where a.user_id = e.user_id and a.episode_id = e.id and a.expires_at > now() + interval '3 hours')
+$$;
+
+-- 広告なし版のリンクを保存する（p_url が null = この回にはない）
+create or replace function public.pod_nas_set_audio_link(p_episode_id text, p_url text, p_expires timestamptz)
+returns boolean
+language plpgsql
+security invoker
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then raise exception 'not authenticated' using errcode = '28000'; end if;
+  if p_url is not null and p_url !~ '^https://' then raise exception 'url must be https'; end if;
+  insert into pod_audio_links (user_id, episode_id, url, expires_at, updated_at)
+  values (auth.uid(), p_episode_id, p_url, p_expires, now())
+  on conflict (user_id, episode_id) do update set url = excluded.url, expires_at = excluded.expires_at, updated_at = now();
+  return true;
+end $$;
+
+-- 本文を広告なし版で作り直すか確かめる回（本文はあるが、どの音声から作ったか分からない回）
+create or replace function public.pod_nas_retext_list()
+returns jsonb
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'audio', e.links->>'audio', 'show', e.show, 'title', e.title,
+                                               'published', e.published) order by e.updated_at desc), '[]'::jsonb)
+  from pod_episodes e
+  where e.user_id = auth.uid() and e.deleted_at is null and e.transcript_source is null
+    and jsonb_typeof(e.transcript) = 'array' and coalesce(e.links->>'audio', '') <> ''
+$$;
+
+-- 作り直した本文を入れる。p_transcript が null なら「どの音声から作ったか」だけを記録する（作り直さない回）
+create or replace function public.pod_nas_retext(p_episode_id text, p_transcript jsonb, p_source text)
+returns boolean
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare n integer;
+begin
+  if auth.uid() is null then raise exception 'not authenticated' using errcode = '28000'; end if;
+  if p_source not in ('clean', 'original') then raise exception 'bad source: %', p_source; end if;
+  if p_transcript is not null and (jsonb_typeof(p_transcript) <> 'array' or jsonb_array_length(p_transcript) = 0) then
+    raise exception 'transcript must be a non-empty array';
+  end if;
+  update pod_episodes
+     set transcript = coalesce(p_transcript, transcript),
+         transcript_updated_at = case when p_transcript is null then transcript_updated_at else now() end,
+         transcript_source = p_source
+   where user_id = auth.uid() and id = p_episode_id and deleted_at is null and transcript_source is null;
+  get diagnostics n = row_count;
+  return n > 0;
+end $$;
+
+-- アプリが使う：今使える広告なし版のリンク（あと1時間以上もつものだけ）
+create or replace function public.pod_audio_link(p_episode_id text)
+returns text
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  select a.url from pod_audio_links a
+   where a.user_id = auth.uid() and a.episode_id = p_episode_id and a.url is not null
+     and a.expires_at > now() + interval '1 hour'
+$$;
+
+revoke all on function public.pod_nas_audio_targets() from public, anon;
+revoke all on function public.pod_nas_set_audio_link(text, text, timestamptz) from public, anon;
+revoke all on function public.pod_nas_retext_list() from public, anon;
+revoke all on function public.pod_nas_retext(text, jsonb, text) from public, anon;
+revoke all on function public.pod_audio_link(text) from public, anon;
+grant execute on function public.pod_nas_audio_targets() to authenticated;
+grant execute on function public.pod_nas_set_audio_link(text, text, timestamptz) to authenticated;
+grant execute on function public.pod_nas_retext_list() to authenticated;
+grant execute on function public.pod_nas_retext(text, jsonb, text) to authenticated;
+grant execute on function public.pod_audio_link(text) to authenticated;

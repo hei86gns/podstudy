@@ -18,8 +18,9 @@ const KEYS = {
   pod_episodes: r => r.id, pod_vocab: r => r.episode_id + '|' + r.vocab_id, pod_progress: r => r.episode_id + '|' + r.vocab_id,
   pod_quiz_results: r => r.id, pod_inbox: r => r.id,
 };
-let db, mode, calls;
+let db, mode, calls, audioLinks;
 function reset() {
+  audioLinks = new Map(); // userId|episodeId → 広告なし版のリンク（pod_audio_link）
   db = Object.fromEntries(Object.keys(KEYS).map(t => [t, new Map()])); // key: userId|rowKey
   mode = 'normal';
   calls = [];
@@ -46,12 +47,12 @@ function push(userId, changes) {
     if (!keyFn) throw new Error('unknown table');
     const row = Object.assign({}, ch.row);
     delete row.user_id;
-    if (ch.table === 'pod_episodes') { delete row.transcript; delete row.transcript_updated_at; } // 本文は書かない
+    if (ch.table === 'pod_episodes') { delete row.transcript; delete row.transcript_updated_at; delete row.transcript_source; } // 本文は書かない
     const k = userId + '|' + keyFn(row);
     const cur = db[ch.table].get(k);
     if (cur && !(Date.parse(cur.updated_at) < Date.parse(row.updated_at))) { n++; continue; } // 古い変更は無視
     const next = Object.assign({}, cur || {}, row, { user_id: userId, synced_at: serverNow() });
-    if (ch.table === 'pod_episodes' && cur) { next.transcript = cur.transcript ?? null; next.transcript_updated_at = cur.transcript_updated_at ?? null; }
+    if (ch.table === 'pod_episodes' && cur) { next.transcript = cur.transcript ?? null; next.transcript_updated_at = cur.transcript_updated_at ?? null; next.transcript_source = cur.transcript_source ?? null; }
     db[ch.table].set(k, next);
     n++;
   }
@@ -141,6 +142,7 @@ async function handleSb(req, res, url) {
       Object.assign(ib, { status: 'transcribed', episode_id: ep.id, note: null, show: ib.show ?? ep.show ?? null, updated_at: now, synced_at: serverNow() });
       return send(res, 200, true);
     }
+    if (fn === 'pod_audio_link') return send(res, 200, JSON.stringify(audioLinks.get(userId + '|' + body.p_episode_id) ?? null));
     return send(res, 404, { message: 'no such function' });
   }
   return send(res, 404, { message: 'not mocked: ' + path });
@@ -152,6 +154,11 @@ async function handleMock(req, res, url) {
   if (what === 'mode') { mode = url.searchParams.get('m') || 'normal'; return send(res, 200, { mode }); }
   if (what === 'state') return send(res, 200, Object.fromEntries(Object.keys(KEYS).map(t => [t, [...db[t].values()]])));
   if (what === 'calls') return send(res, 200, calls);
+  if (what === 'audio-link' && req.method === 'POST') {
+    const { email, episode_id, url: link } = JSON.parse(await readBody(req));
+    audioLinks.set(USERS[email].id + '|' + episode_id, link);
+    return send(res, 200, { ok: true });
+  }
   if (what === 'seed' && req.method === 'POST') {
     // サーバー側（NAS や別の端末）からの書き込みを真似る：本文も書ける
     const { table, rows, email } = JSON.parse(await readBody(req));

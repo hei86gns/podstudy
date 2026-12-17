@@ -64,50 +64,39 @@ test('本文：プレーヤーが上に残り、今の行を追いかけ、指�
   await expect(page.locator('.ep-head h2')).toBeInViewport();
 });
 
-test('本文：広告などでずれたら「今ここ」で行をタップして合わせ、元に戻せる', async ({ page }) => {
-  // 途中へ飛べるように、範囲指定の取得に答える音声にする
-  const wav = silentWav(SECONDS);
-  await page.route('https://audio.example.test/**', route => {
-    const m = /bytes=(\d+)-(\d*)/.exec(route.request().headers()['range'] || '');
-    if (!m) return route.fulfill({ status: 200, contentType: 'audio/wav', headers: { 'accept-ranges': 'bytes' }, body: wav });
-    const a = Number(m[1]), b = m[2] ? Number(m[2]) : wav.length - 1;
-    return route.fulfill({ status: 206, contentType: 'audio/wav', body: wav.subarray(a, b + 1),
-      headers: { 'accept-ranges': 'bytes', 'content-range': `bytes ${a}-${b}/${wav.length}` } });
-  });
+test('広告なし版：本文を広告なし版から作った回だけ、広告なし版の音声で再生する', async ({ page }) => {
+  await page.route('https://clean.example.test/**', route => route.fulfill({ status: 200, contentType: 'audio/wav', body: silentWav(SECONDS) }));
   await login(page, ALICE);
   await importEpisode(page, makeEpisode());
   await expect.poll(() => outboxCount(page)).toBe(0);
   const row = Object.assign({}, (await mockState(page)).pod_episodes[0]);
   delete row.user_id; delete row.synced_at;
-  const tr = Array.from({ length: SECONDS }, (_, i) => ({ t: i, text: `Line ${i}: friends talk about favors and how they keep score over many years.` }));
-  await mockSeed(page, 'pod_episodes', [Object.assign({}, row, { transcript: tr, transcript_updated_at: new Date().toISOString() })]);
+  const tr = [{ t: 0, text: 'Line 0: hello.' }, { t: 5, text: 'Line 1: world.' }];
+  const seed = src => mockSeed(page, 'pod_episodes', [Object.assign({}, row, { transcript: tr, transcript_source: src, transcript_updated_at: new Date().toISOString() })]);
+  await page.request.post('/__mock/audio-link', { data: { email: ALICE.email, episode_id: EP_ID, url: 'https://clean.example.test/ep1.mp3' } });
+  const src = () => page.evaluate(() => podstudy.audio.src);
+
+  // どの音声から作ったか分からない本文（以前の NAS）→ 配信どおりの音声
+  await seed(null);
   await syncNow(page);
   await page.goto('/#/episode/' + EP_ID + '/transcript');
+  await page.getByRole('button', { name: '再生', exact: true }).click();
+  await expect.poll(src).toBe('https://audio.example.test/ep1.mp3');
+  await page.getByRole('button', { name: '一時停止' }).click();
 
-  // 再生前は「今ここ」は出ない
-  await expect(page.getByRole('button', { name: '🎯 今ここ' })).toBeHidden();
-  await page.getByRole('button', { name: '1:30から再生' }).click();
-  await expect.poll(() => page.evaluate(() => podstudy.audio.currentTime)).toBeGreaterThan(90);
-  await expect(page.locator('.seg-line.now')).toContainText(/Line 9\d:/);
-
-  // 「今ここ」→ 今聞こえている行（Line 60）をタップ → その行が光る
-  await page.getByRole('button', { name: '🎯 今ここ' }).click();
-  await expect(page.locator('.transcript.aligning')).toBeVisible();
-  await page.locator('.seg-line', { hasText: 'Line 60:' }).locator('div').click();
-  await expect(page.locator('.transcript.aligning')).toHaveCount(0);
-  await expect(page.locator('.seg-line.now')).toContainText(/Line 6[0-3]:/);
-  await expect(page.locator('.seg-line.now')).toBeInViewport();
-  await expect(page.getByText(/音声に合わせて表示中（音声が(29|30|31)秒遅れ）/)).toBeVisible();
-
-  // 時刻ボタンも、ずれを足した位置から再生する（本文 1:10 → 音声 約1:40）
-  await page.getByRole('button', { name: '1:10から再生' }).click();
-  await expect.poll(() => page.evaluate(() => Math.round(podstudy.audio.currentTime))).toBeGreaterThanOrEqual(99);
-  await expect(page.locator('.seg-line.now')).toContainText(/Line 7[0-3]:/);
-
-  // 元に戻す → 時刻どおりの表示に戻る（音声は約1:40なので Line 10x）
-  await page.getByRole('button', { name: '元に戻す' }).click();
-  await expect(page.getByText(/音声に合わせて表示中/)).toBeHidden();
-  await expect(page.locator('.seg-line.now')).toContainText(/Line 1\d\d:/);
+  // 広告なし版から作った本文 → 広告なし版の音声
+  await seed('clean');
+  await page.goto('/#/');
+  await syncNow(page);
+  await page.reload();
+  await expect.poll(() => page.evaluate(id => podstudy.S.episodes.get(id).transcript_source, EP_ID)).toBe('clean');
+  await page.goto('/#/episode/' + EP_ID + '/transcript');
+  await expect.poll(src).toBe('https://clean.example.test/ep1.mp3');
+  await page.getByRole('button', { name: '再生', exact: true }).click();
+  await expect(page.getByRole('button', { name: '一時停止' })).toBeVisible();
+  await expect.poll(src).toBe('https://clean.example.test/ep1.mp3');
+  // 端末から送っても、どの音声から作ったかは消えない
+  await expect.poll(async () => (await mockState(page)).pod_episodes[0].transcript_source).toBe('clean');
 });
 
 test('設定で文字サイズを変えられ、次に開いても残る。特大でも横にはみ出さない', async ({ page }) => {

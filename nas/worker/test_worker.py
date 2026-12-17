@@ -1,5 +1,5 @@
 # 文字起こし係の部品のテスト（Mac で実行：python3 -m unittest nas/worker/test_worker.py）
-import os, sys, unittest
+import os, sys, unittest, urllib.parse
 sys.path.insert(0, os.path.dirname(__file__))
 import worker as w
 
@@ -43,6 +43,15 @@ class T(unittest.TestCase):
         self.assertEqual(w.secure_audio_url(bbc), 'https://open.live.bbc.co.uk/mediaselector/6/redir/version/2.0/mediaset/audio-nondrm-download-rss/proto/https/vpid/p0x.mp3')
         self.assertEqual(w.secure_audio_url('https://a.test/x.mp3'), 'https://a.test/x.mp3')
         self.assertIsNone(w.secure_audio_url(None))
+
+    def test_clean_from_redirect(self):
+        fu = 'http://bbc.pdn.tritondigital.com/media/a.mp3?si=1&mt=static&Expires=1797535124&Signature=x~y'
+        ads = 'https://bbc.pdn.tritondigital.com/v1/variant/b.mp3?si=2&mt=dynamic&fu=' + urllib.parse.quote(fu, safe='')
+        self.assertEqual(w.clean_from_redirect(ads), ('https://bbc.pdn.tritondigital.com/media/a.mp3?si=1&mt=static&Expires=1797535124&Signature=x~y', 1797535124))
+        self.assertEqual(w.clean_from_redirect(fu)[1], 1797535124)              # すでに広告なし版
+        self.assertIsNone(w.clean_from_redirect('https://bbc.pdn.tritondigital.com/v1/download/media/c.mp3?a=en'))
+        self.assertIsNone(w.clean_from_redirect('https://stitcher2.acast.com/livestitches/d.mp3?Expires=1797525620'))  # acast は広告入りのみ
+        self.assertIsNone(w.clean_from_redirect('https://x.test/a.mp3?mt=static'))  # 期限がない
 
     def test_resolve_rejects_non_episode_links(self):
         with self.assertRaises(w.Permanent):
