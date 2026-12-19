@@ -174,8 +174,11 @@ def clean_audio(url):
     """広告なし版の音声を探す（転送を1つずつたどる）。(url, 期限の秒) か (None, None)"""
     url = secure_audio_url(url)
     opener = urllib.request.build_opener(_NoRedirect)
+    # 配信元は User-Agent ごとに転送先を数時間ためておく。同じ名乗りだと期限が残りわずかの
+    # 古いリンクが返るので、毎回少し違う名乗りにして、6時間有効な新しいリンクをもらう
+    ua = f'{UA} (r{time.time_ns()})'
     for _ in range(8):
-        req = urllib.request.Request(url, method='HEAD', headers={'User-Agent': UA})
+        req = urllib.request.Request(url, method='HEAD', headers={'User-Agent': ua})
         try:
             with opener.open(req, timeout=HTTP_TIMEOUT):
                 return None, None          # 転送されずに音声に届いた（広告なし版はない）
