@@ -104,3 +104,88 @@ test('あとで箱：Podcasts アプリの「リンクをコピー」（文字�
   await expect(page.locator('.chip', { hasText: '未処理' })).toBeVisible();
   await expect(page.getByRole('link', { name: APPLE })).toBeVisible();
 });
+
+test('YouTube：リンクを貼る → NAS が字幕を入れる → 動画タブで「要約待ち」→ Claudeで要約 → 取り込むと要約・出典・字幕が見られる', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await login(page, ALICE);
+  await page.goto('/#/inbox');
+  // 共有用の youtu.be リンクは watch?v= の形にそろえる。同じ動画は2回入らない
+  await page.evaluate(() => navigator.clipboard.writeText('見てね https://youtu.be/dQw4w9WgXcQ?si=abc'));
+  await page.getByRole('button', { name: '📋 コピーしたリンクを追加' }).click();
+  await expect(page.getByRole('link', { name: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' })).toBeVisible();
+  await page.evaluate(() => navigator.clipboard.writeText('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s'));
+  await page.getByRole('button', { name: '📋 コピーしたリンクを追加' }).click();
+  await expect(page.getByText('このリンクはもう入っています')).toBeVisible();
+  // 字幕が届く前は「Claudeで…」のボタンは出ない
+  await expect(page.getByRole('button', { name: /Claudeで/ })).toHaveCount(0);
+  await expect.poll(() => outboxCount(page)).toBe(0);
+
+  const [item] = await nas(page, 'pod_nas_list', {});
+  const VID = 'yt-6451773155746f4a5a5745';
+  const video = { id: VID, kind: 'video', show: 'Science Channel', title: 'Why microplastics matter', published: '2026-12-01', duration_min: 12,
+    transcript_source: 'yt_auto', description: 'Paper: https://example.test/paper', links: { episode: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', audio: null } };
+  const CAP = [{ t: 0, text: 'today we look at a new study' }, { t: 75, text: 'the paper was published in nature medicine' }];
+  expect(await nas(page, 'pod_nas_store', { p_inbox_id: item.id, p_episode: video, p_transcript: CAP })).toBe(true);
+  await syncNow(page);
+
+  // 動画はエピソード一覧には出ず、動画タブに「要約待ち」で出る
+  await page.goto('/#/list');
+  await expect(page.locator('.ep-card')).toHaveCount(0);
+  await page.getByRole('link', { name: '動画' }).click();
+  await expect(page.getByText('要約待ち 1件')).toBeVisible();
+  await expect(page.getByText('Why microplastics matter')).toBeVisible();
+  await page.getByRole('button', { name: 'Claudeで要約する' }).click();
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  expect(clip).toContain(`"id" は必ず "${VID}"`);
+  expect(clip).toContain('podstudy.video.v1');
+  expect(clip).toContain('Paper: https://example.test/paper');          // 説明欄
+  expect(clip).toContain('[1:15] the paper was published in nature medicine'); // 字幕（時刻つき）
+  expect(clip).toContain('句読点がなく');                                // 自動字幕の注意
+  expect(clip).not.toContain('"vocab"');
+
+  // Claude の返事を取り込む
+  const reply = { schema: 'podstudy.video.v1', id: VID, inbox_id: item.id, theme: 'マイクロプラスチックと健康', overview: '研究者が新しい研究を紹介する。',
+    points: ['脳に蓄積している', '量が増えている'], sources: [{ label: 'Nature Medicine の論文', url: 'https://example.test/paper', note: '蓄積量の根拠', from: 'description' }, { label: 'WHO', url: null, note: '基準', from: 'video' }, { url: 'x' }] };
+  await page.evaluate(t => navigator.clipboard.writeText(t), '```json\n' + JSON.stringify(reply) + '\n```');
+  await page.getByRole('button', { name: '📋 取り込む' }).first().click();
+  await expect(page.getByText('出典3つ目に名前がないため外しました')).toBeVisible();
+  await page.getByRole('button', { name: /取り込む$/ }).last().click();
+  await expect.poll(() => new URL(page.url()).hash).toBe('#/episode/' + VID);
+  await expect(page.locator('.tabbar a[aria-current="page"]')).toHaveText('動画');
+  await expect(page.getByText('研究者が新しい研究を紹介する。')).toBeVisible();
+  await expect(page.getByText('脳に蓄積している')).toBeVisible();
+  await expect(page.locator('audio, .player')).toHaveCount(0);           // 再生はしない
+  await page.getByRole('tab', { name: '出典' }).click();
+  await expect(page.getByText('Nature Medicine の論文')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'https://example.test/paper' })).toBeVisible();
+  await expect(page.getByText('説明欄')).toBeVisible();
+  await page.getByRole('tab', { name: '字幕' }).click();
+  await expect(page.getByRole('link', { name: '1:15から YouTube で開く' })).toHaveAttribute('href', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=75s');
+
+  // 動画タブ：要約待ちが消え、1本並ぶ
+  await page.goto('/#/videos');
+  await expect(page.getByText('要約待ち')).toHaveCount(0);
+  await expect(page.locator('.ep-card')).toHaveCount(1);
+  // 検索で出典も見つかる
+  await page.goto('/#/search');
+  await page.getByRole('searchbox').fill('Nature Medicine');
+  await expect(page.getByText('Why microplastics matter')).toBeVisible();
+
+  await expect.poll(() => outboxCount(page)).toBe(0);
+  const st = await mockState(page);
+  const ep = st.pod_episodes.find(x => x.id === VID);
+  expect(ep.kind).toBe('video');
+  expect(ep.overview).toBe('研究者が新しい研究を紹介する。');
+  expect(ep.sources).toHaveLength(2);
+  expect(ep.description).toBe('Paper: https://example.test/paper'); // アプリからは上書きしない
+  expect(ep.transcript).toEqual(CAP);
+  expect(st.pod_inbox[0].status).toBe('imported');
+});
+
+test('YouTube：再生リスト・チャンネルのリンクは入れない', async ({ page }) => {
+  await page.goto('/#/inbox');
+  await page.getByText('手で入力する').click();
+  await page.getByLabel('エピソードのリンク').fill('https://www.youtube.com/playlist?list=PL123');
+  await page.getByRole('button', { name: '追加', exact: true }).click();
+  await expect(page.getByText('YouTube の「動画」のリンクを入れてください')).toBeVisible();
+});

@@ -134,7 +134,7 @@ main {
 }
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
   height: calc(var(--tabbar-h) + var(--safe-b));
   padding-bottom: var(--safe-b);
   background: color-mix(in srgb, var(--surface) 92%, transparent);
@@ -149,7 +149,7 @@ main {
 .tabbar a svg { width: 24px; height: 24px; }
 .tabbar a[aria-current="page"] { color: var(--accent); }
 .tabbar a[aria-current="page"] .ic { background: var(--accent-soft); }
-.tabbar a > span.ic { width: 52px; height: 30px; border-radius: 15px; transition: background .2s; }
+.tabbar a > span.ic { width: 46px; height: 30px; border-radius: 15px; transition: background .2s; }
 .tabbar .badge {
   position: absolute; transform: translate(14px, -10px);
   min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
@@ -336,6 +336,7 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
   background: var(--surface); font-size: calc(12px * var(--fs)); color: var(--accent); font-variant-numeric: tabular-nums;
 }
 .transcript .ts:disabled { color: var(--text-3); }
+.transcript a.ts { display: inline-grid; place-items: center; text-decoration: none; }
 .choice-list { display: grid; gap: 8px; margin-top: 12px; }
 .choice {
   text-align: left; min-height: 48px; padding: 10px 14px; border-radius: 14px;
@@ -439,6 +440,7 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
 <nav class="tabbar" id="tabbar" aria-label="メイン">
   <a href="#/list" data-tab="list"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>一覧</a>
   <a href="#/inbox" data-tab="inbox"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg><span class="badge" id="inbox-badge" hidden></span></span>あとで箱</a>
+  <a href="#/videos" data-tab="videos"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/></svg></span>動画</a>
   <a href="#/search" data-tab="search"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></span>検索・質問</a>
   <a href="#/quiz" data-tab="quiz"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>クイズ</a>
   <a href="#/import" data-tab="import"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg></span>取り込み</a>
@@ -456,7 +458,7 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
          変更は「データ＋送信待ちキュー」を1回の書き込みで保存し、
          オンライン時に Supabase と同期する。
    ================================================================== */
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 const CONFIG = Object.assign({
   supabaseUrl: 'https://disfgytjjflnlowywess.supabase.co',
   // anon キー（公開してよい種類）。データは RLS で本人の行だけに制限している
@@ -639,10 +641,30 @@ async function commit(changes) {
 /* ---------- 参照用ヘルパー ---------- */
 const alive = r => r && !r.deleted_at;
 const episodes = () => [...S.episodes.values()].filter(e => alive(e) && e.imported_at);
+/* YouTube の動画は英語学習ではなく「中身を知る」ため。一覧・クイズには出さず、動画タブにまとめる */
+const isVideo = ep => !!(ep && ep.kind === 'video');
+const podcasts = () => episodes().filter(e => !isVideo(e));
+const videos = () => episodes().filter(isVideo);
+/** YouTube の動画のリンク → 動画ID（11文字）。違えば null（NAS の worker.youtube_id と同じ規則） */
+function youtubeId(url) {
+  let u;
+  try { u = new URL(String(url || '').trim()); } catch { return null; }
+  const host = u.hostname.toLowerCase().replace(/^(www|m)\./, '');
+  let id = null;
+  if (host === 'youtu.be') id = u.pathname.split('/')[1];
+  else if (['youtube.com', 'music.youtube.com', 'youtube-nocookie.com'].includes(host)) {
+    if (u.pathname === '/watch') id = u.searchParams.get('v');
+    else { const m = u.pathname.match(/^\/(?:shorts|live|embed|v)\/([^/]+)/); id = m && m[1]; }
+  }
+  return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+}
+const isYoutubeUrl = url => { try { const h = new URL(String(url)).hostname.toLowerCase(); return h === 'youtu.be' || h === 'youtube.com' || h.endsWith('.youtube.com') || h.endsWith('youtube-nocookie.com'); } catch { return false; } };
+const youtubeAt = (ep, t) => { const id = youtubeId(ep.links && ep.links.episode); return id ? `https://www.youtube.com/watch?v=${id}${t ? '&t=' + Math.floor(t) + 's' : ''}` : null; };
+const CAPTION_KIND = { yt_captions: '字幕（投稿者）', yt_auto: '自動字幕', whisper: 'NAS の文字起こし' };
 const vocabOf = epId => [...S.vocab.values()].filter(v => alive(v) && v.episode_id === epId).sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
 const allVocab = () => { const live = new Set(episodes().map(e => e.id)); return [...S.vocab.values()].filter(v => alive(v) && live.has(v.episode_id)); };
 const progressOf = v => S.progress.get(v.episode_id + '|' + v.vocab_id);
-const shows = () => [...new Set(episodes().map(e => e.show).filter(Boolean))].sort();
+const shows = () => [...new Set(podcasts().map(e => e.show).filter(Boolean))].sort();
 function episodeAccuracy(epId) {
   let c = 0, w = 0;
   for (const v of vocabOf(epId)) { const p = progressOf(v); if (p && !p.deleted_at) { c += p.correct || 0; w += p.wrong || 0; } }
@@ -822,6 +844,7 @@ async function initAuth() {
    取り込み（教材JSON）
    ================================================================== */
 const SCHEMA_ID = 'podstudy.episode.v1';
+const VIDEO_SCHEMA_ID = 'podstudy.video.v1'; // YouTube の動画（内容・要点・出典）
 const ID_RE = /^[a-z0-9][a-z0-9-]{2,120}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_JSON_CHARS = 2_000_000;
@@ -890,6 +913,38 @@ function validateEpisode(j) {
     links, summary, comprehension, discussion: strList(j.discussion, 1000),
   };
   return { errors, warnings, row, vocab, inboxId: str(j.inbox_id, 100) };
+}
+
+/** 動画の要約JSON（podstudy.video.v1）を検査する。NAS が作った動画の行（kind=video）に内容・要点・出典を入れる */
+function validateVideo(j) {
+  const errors = [], warnings = [];
+  const str = (v, max = 2000) => typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null;
+  const strList = (v, max = 2000) => Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim().slice(0, max)) : [];
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return { errors: ['JSONの中身がオブジェクトではありません'], warnings };
+  const id = str(j.id, 200);
+  if (!id || !/^yt-[0-9a-f]{22}$/.test(id)) errors.push('id が動画のIDではありません（「Claudeで要約する」の指示文にあるIDをそのまま使ってください）');
+  const base = id && S.episodes.get(id);
+  if (id && !(base && alive(base) && isVideo(base))) errors.push('この動画の字幕がまだ届いていません。あとで箱で「文字起こし済み」になってから取り込んでください');
+  const overview = str(j.overview, 3000);
+  const points = strList(j.points);
+  if (!overview) warnings.push('内容（overview）がありません');
+  if (!points.length) warnings.push('要点（points）がありません');
+  const sources = [];
+  (Array.isArray(j.sources) ? j.sources : []).forEach((x, i) => {
+    const label = x && str(x.label, 300);
+    if (!label) { warnings.push(`出典${i + 1}つ目に名前がないため外しました`); return; }
+    let url = x.url == null || x.url === '' ? null : str(x.url, 2000);
+    if (url && !isHttpUrl(url)) { warnings.push(`出典「${label}」のURLが http(s) ではないため外しました`); url = null; }
+    sources.push({ label, url, note: str(x.note, 1000), from: x.from === 'description' ? 'description' : 'video' });
+  });
+  if (errors.length) return { errors, warnings };
+  const row = Object.assign({}, base, {
+    kind: 'video', theme: str(j.theme, 300), overview, sources,
+    summary: { en: [], ja: points }, comprehension: [], discussion: [],
+    listened: base.listened || todayStr(),
+  });
+  delete row.k;
+  return { errors, warnings, row, vocab: [], inboxId: str(j.inbox_id, 100), video: true };
 }
 
 /** 取り込みの影響を調べる（上書き・語彙の差し替え・削除） */
@@ -1105,11 +1160,63 @@ function claudeMaterialPrompt(inbox, transcript, ep) {
     ...(hasText ? ['', '## 本文', '', transcript.trim()] : []),
   ].filter(x => x != null).join('\n');
 }
+/** 動画の要約を作ってもらう指示文（字幕と説明欄を渡す） */
+function claudeVideoPrompt(inbox, ep) {
+  const lines = transcriptLines(ep.transcript).map(x => (x.t != null ? `[${fmtTime(x.t)}] ` : '') + x.text).join('\n');
+  const auto = ep.transcript_source === 'yt_auto' || ep.transcript_source === 'whisper';
+  return [
+    'あなたは調べものの助手です。以下の YouTube 動画の字幕と説明欄を読んで、内容・要点・出典を日本語でまとめ、アプリ「podstudy」に取り込む JSON を作ってください。',
+    '',
+    '## 動画',
+    `- タイトル：${ep.title || ''}`,
+    `- チャンネル：${ep.show || ''}`,
+    ep.published ? `- 公開日：${ep.published}` : null,
+    ep.duration_min ? `- 長さ：約${ep.duration_min}分` : null,
+    `- リンク：${(ep.links && ep.links.episode) || inbox.url}`,
+    '',
+    '## 出力のルール',
+    '- 出力は JSON だけを ```json で囲んで1つ返す（説明文は不要）',
+    `- "schema" は "${VIDEO_SCHEMA_ID}"、"id" は必ず "${ep.id}"、"inbox_id" は "${inbox.id}"`,
+    '- "theme"：何についての動画かを日本語で短く（20字くらい）',
+    '- "overview"：内容を日本語で3〜5文。誰が・何を・どんな立場で話しているかが分かるように',
+    '- "points"：要点を日本語で5〜8個。数字・固有名詞・結論は具体的に',
+    '- "sources"：動画の中で言及された、または説明欄に載っている出典・参照先（論文・本・記事・データ・機関・サイト・人物など）',
+    '  - 1つごとに {"label": 名前, "url": URL, "note": 何の根拠として出てきたか（日本語）, "from": "video" か "description"}',
+    '  - URL は説明欄か字幕に書かれているものだけ。書かれていなければ null（推測で作らない・検索して補わない）',
+    '  - 出典が1つもなければ []',
+    '- 字幕と説明欄に書かれていないことは作らない',
+    auto ? '- 字幕は自動のもので、句読点がなく、固有名詞の聞き間違いがありうる。前後の文脈と説明欄で判断し、自信がない固有名詞は「（聞き取り不確か）」と添える' : null,
+    '- 動画の途中の宣伝（sponsor・広告）は要点に入れない。スポンサーやチャンネルの宣伝リンクは出典に入れない',
+    '',
+    '## 形式',
+    '```json',
+    JSON.stringify({ schema: VIDEO_SCHEMA_ID, id: ep.id, inbox_id: inbox.id, theme: 'テーマ', overview: '内容', points: ['要点1'],
+      sources: [{ label: '名前', url: null, note: '何の根拠か', from: 'video' }] }, null, 2),
+    '```',
+    '',
+    '## 説明欄',
+    '',
+    (ep.description || '（なし）').trim(),
+    '',
+    '## 字幕',
+    '',
+    lines,
+  ].filter(x => x != null).join('\n');
+}
+function videoMarkdown(ep) {
+  const L = [`# ${ep.title}`, '', `- チャンネル: ${ep.show || ''}`];
+  if (ep.published) L.push(`- 公開日: ${ep.published}`);
+  if (ep.links && ep.links.episode) L.push(`- リンク: ${ep.links.episode}`);
+  L.push('', '## 内容', '', ep.overview || '', '', '## 要点', '', ...((ep.summary && ep.summary.ja) || []).map(s => `- ${s}`), '');
+  L.push('## 出典', '', ...((ep.sources || []).map(x => `- ${x.label}${x.url ? ` ${x.url}` : ''}${x.note ? ` — ${x.note}` : ''}`)), '');
+  L.push('## 字幕', '', ...transcriptLines(ep.transcript).map(x => (x.t != null ? `[${fmtTime(x.t)}] ` : '') + x.text));
+  return L.join('\n');
+}
 function questionContext(list, label) {
   return [
-    `以下は、私が英語ポッドキャストで学んだ内容のメモ（${label}・${list.length}件）です。これをもとに、このあと私が書く質問に日本語で答えてください。メモにないことは推測だと分かるように書いてください。`,
+    `以下は、私が英語ポッドキャストや動画で学んだ内容のメモ（${label}・${list.length}件）です。これをもとに、このあと私が書く質問に日本語で答えてください。メモにないことは推測だと分かるように書いてください。`,
     '',
-    ...list.map(ep => episodeMarkdown(ep) + '\n\n========\n'),
+    ...list.map(ep => (isVideo(ep) ? videoMarkdown(ep) : episodeMarkdown(ep)) + '\n\n========\n'),
     '',
     '【質問】',
     '',
@@ -1128,9 +1235,11 @@ function searchEpisodes(query) {
     fields.push({ where: 'タイトル', tab: 'summary', text: ep.title || '' });
     fields.push({ where: '番組', tab: 'summary', text: [ep.show, ep.theme].filter(Boolean).join(' / ') });
     for (const s of (ep.summary && ep.summary.en) || []) fields.push({ where: '要約(英)', tab: 'summary', text: s });
-    for (const s of (ep.summary && ep.summary.ja) || []) fields.push({ where: '要約(日)', tab: 'summary', lang: 'ja', text: s });
+    for (const s of (ep.summary && ep.summary.ja) || []) fields.push({ where: isVideo(ep) ? '要点' : '要約(日)', tab: 'summary', lang: 'ja', text: s });
+    if (ep.overview) fields.push({ where: '内容', tab: 'summary', lang: 'ja', text: ep.overview });
+    for (const x of ep.sources || []) fields.push({ where: '出典', tab: 'sources', lang: 'ja', text: [x.label, x.note].filter(Boolean).join(' — ') });
     for (const v of vocabOf(ep.id)) fields.push({ where: '語彙', tab: 'vocab', text: [v.term, v.meaning_ja, v.example_en, v.example_ja].filter(Boolean).join(' — ') });
-    for (const x of transcriptLines(ep.transcript)) fields.push({ where: '本文', tab: 'transcript', text: x.text });
+    for (const x of transcriptLines(ep.transcript)) fields.push({ where: isVideo(ep) ? '字幕' : '本文', tab: 'transcript', text: x.text });
     const all = norm(fields.map(f => f.text).join('\n'));
     if (!terms.every(t => all.includes(t))) continue;
     const hits = fields.filter(f => terms.some(t => norm(f.text).includes(t)));
@@ -1192,9 +1301,9 @@ function scopeVocab(scope) {
 }
 function scopeEpisodes(scope) {
   if (scope.type === 'review') return [];
-  if (scope.type === 'show') return episodes().filter(e => e.show === scope.value);
-  if (scope.type === 'episode') return episodes().filter(e => e.id === scope.value);
-  return episodes();
+  if (scope.type === 'show') return podcasts().filter(e => e.show === scope.value);
+  if (scope.type === 'episode') return podcasts().filter(e => e.id === scope.value);
+  return podcasts();
 }
 function pickDistractors(answer, pool, field) {
   const seen = new Set([norm(answer)]);
@@ -1403,11 +1512,11 @@ function parseRoute() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   const name = parts[0] || 'list';
   if (name === 'episode' && parts[1]) return { name, id: parts[1], tab: parts[2] || 'summary' };
-  if (['list', 'inbox', 'search', 'quiz', 'import'].includes(name)) return { name };
+  if (['list', 'inbox', 'videos', 'search', 'quiz', 'import'].includes(name)) return { name };
   return { name: 'list' };
 }
 function go(hash) { if (location.hash !== hash) location.hash = hash; else rerender(); }
-const TITLES = { list: 'エピソード', inbox: 'あとで箱', search: '検索・質問', quiz: 'クイズ', import: '取り込み' };
+const TITLES = { list: 'エピソード', inbox: 'あとで箱', videos: '動画', search: '検索・質問', quiz: 'クイズ', import: '取り込み' };
 let viewState = {}; // 画面ごとの一時的な状態（入力中の文字など）
 
 function rerender(opts = {}) {
@@ -1416,7 +1525,7 @@ function rerender(opts = {}) {
   const sameView = prev.name === route.name && prev.id === route.id;
   const view = $('#view');
   const y = window.scrollY;
-  const tab = route.name === 'episode' ? 'list' : route.name;
+  const tab = route.name === 'episode' ? (isVideo(S.episodes.get(route.id)) ? 'videos' : 'list') : route.name;
   document.querySelectorAll('.tabbar a').forEach(a => {
     if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
@@ -1426,8 +1535,8 @@ function rerender(opts = {}) {
   onTranscriptTime = () => {};
   updateFabs = () => {};
   if (!sameView || prev.tab !== route.tab) tsync.key = null; // 本文タブを開き直したら、今の場所から始める
-  const node = ({ list: viewList, episode: viewEpisode, inbox: viewInbox, search: viewSearch, quiz: viewQuiz, import: viewImport })[route.name]();
-  const banner = ['list', 'inbox'].includes(route.name) ? handoffBanner() : null;
+  const node = ({ list: viewList, episode: viewEpisode, inbox: viewInbox, videos: viewVideos, search: viewSearch, quiz: viewQuiz, import: viewImport })[route.name]();
+  const banner = ['list', 'inbox', 'videos'].includes(route.name) ? handoffBanner() : null;
   view.replaceChildren(...(banner ? [banner, h('div', { style: 'height:12px' }), node] : [node]));
   if (sameView && !opts.top) window.scrollTo(0, y); else window.scrollTo(0, 0);
   onTranscriptTime({ initial: true });
@@ -1446,7 +1555,7 @@ function showColor(name) {
 }
 function viewList() {
   const filter = viewState.listShow || '';
-  const all = episodes();
+  const all = podcasts();
   if (!all.length) {
     return h('div', { class: 'empty' },
       h('div', { class: 'big' }, '🎧'),
@@ -1477,10 +1586,102 @@ function viewList() {
   return wrap;
 }
 
-/* ---------- 学習画面 ---------- */
+/* ---------- 動画（YouTube） ---------- */
+function viewVideos() {
+  const list = sortEpisodes(videos());
+  // 字幕は届いたが、まだ要約していない動画
+  const waiting = [...S.inbox.values()].filter(i => alive(i) && i.status === 'transcribed' && isYoutubeUrl(i.url))
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  const wrap = h('div', { class: 'stack' });
+  if (!list.length && !waiting.length) {
+    return h('div', { class: 'empty' },
+      h('div', { class: 'big' }, '🎬'),
+      h('p', null, h('b', null, 'まだ動画がありません')),
+      h('p', { class: 'small' }, 'YouTube の「共有」→「コピー」で、リンクをあとで箱に入れてください。NAS が字幕を取ってきます。'),
+      h('div', { class: 'row', style: 'justify-content:center;margin-top:16px' }, h('a', { class: 'btn primary', href: '#/inbox' }, 'あとで箱へ')));
+  }
+  if (waiting.length) {
+    wrap.append(h('div', { class: 'section-title' }, `要約待ち ${waiting.length}件`));
+    for (const it of waiting) {
+      const ep = it.episode_id && S.episodes.get(it.episode_id);
+      wrap.append(h('div', { class: 'card' },
+        h('div', { class: 'row' }, h('span', { class: 'chip accent' }, '要約待ち'), h('span', { class: 'small muted ellipsis grow' }, (ep && ep.show) || it.show || '')),
+        h('div', { style: 'margin-top:8px;font-weight:700;overflow-wrap:anywhere' }, (ep && ep.title) || it.url),
+        h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn small primary', onclick: () => handToClaude(it) }, 'Claudeで要約する'))));
+    }
+  }
+  if (list.length) wrap.append(h('div', { class: 'section-title' }, `${list.length}本`));
+  for (const ep of list) {
+    wrap.append(h('a', { class: 'card ep-card', style: '--show:' + showColor(ep.show), href: '#/episode/' + encodeURIComponent(ep.id) },
+      h('div', { class: 'row' }, h('span', { class: 'chip show ellipsis', style: 'max-width:70%' }, '🎬 ' + (ep.show || 'チャンネル不明')), h('span', { class: 'grow' }), h('span', { class: 'tiny faint nowrap' }, fmtDate(ep.published))),
+      h('div', { class: 'title' }, ep.title),
+      ep.theme ? h('div', { class: 'small muted' }, ep.theme) : null,
+      h('div', { class: 'meta' },
+        h('span', null, '出典 ', h('b', null, (ep.sources || []).length)),
+        ep.duration_min ? h('span', null, '約' + ep.duration_min + '分') : null,
+        ep.transcript_source ? h('span', null, CAPTION_KIND[ep.transcript_source] || '') : null)));
+  }
+  return wrap;
+}
+function viewVideo(ep) {
+  $('#page-title').textContent = ep.show || '';
+  const wrap = h('div');
+  wrap.append(h('div', { class: 'ep-head', style: 'margin:4px 2px 12px;--show:' + showColor(ep.show) },
+    ep.show ? h('span', { class: 'chip show multi', style: 'margin-bottom:8px' }, '🎬 ' + ep.show) : null,
+    h('h2', null, ep.title),
+    h('div', { class: 'row wrap small muted', style: 'margin-top:6px;gap:6px 12px' },
+      ep.published ? h('span', null, '公開 ' + fmtDate(ep.published)) : null,
+      ep.duration_min ? h('span', null, '約' + ep.duration_min + '分') : null,
+      ep.theme ? h('span', { class: 'chip multi' }, ep.theme) : null)));
+  const tabs = [['summary', '要約'], ['sources', '出典'], ['transcript', '字幕'], ['more', 'その他']];
+  wrap.append(h('div', { class: 'subtabs', role: 'tablist', style: 'margin-bottom:12px' }, tabs.map(([k, l]) =>
+    h('button', { role: 'tab', 'aria-selected': String(route.tab === k), onclick: () => go(`#/episode/${encodeURIComponent(ep.id)}/${k}`) }, l))));
+  wrap.append(({ sources: videoSources, transcript: videoTranscript, more: videoMore }[route.tab] || videoSummary)(ep));
+  return wrap;
+}
+function videoSummary(ep) {
+  const points = (ep.summary && ep.summary.ja) || [];
+  return h('div', { class: 'stack' },
+    h('div', { class: 'card' }, h('h3', null, '内容'), ep.overview ? h('p', { style: 'margin:8px 0 0;line-height:1.8' }, ep.overview) : h('p', { class: 'muted' }, '内容はありません')),
+    h('div', { class: 'card' }, h('h3', null, '要点'), points.length ? h('ol', { class: 'summary-list', lang: 'ja' }, points.map(s => h('li', null, s))) : h('p', { class: 'muted' }, '要点はありません')));
+}
+function videoSources(ep) {
+  const list = ep.sources || [];
+  if (!list.length) return h('div', { class: 'card empty' }, h('div', { class: 'big' }, '📚'), h('p', null, '動画の中・説明欄に出典はありませんでした'));
+  return h('div', { class: 'stack' }, list.map(x => h('div', { class: 'card' },
+    h('div', { class: 'row' }, h('b', { class: 'grow', style: 'overflow-wrap:anywhere' }, x.label), h('span', { class: 'chip nowrap' }, x.from === 'description' ? '説明欄' : '動画内')),
+    x.note ? h('div', { class: 'small muted', style: 'margin-top:6px' }, x.note) : null,
+    x.url && isHttpUrl(x.url) ? h('div', { class: 'small', style: 'margin-top:8px;overflow-wrap:anywhere' }, h('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer' }, x.url)) : null)));
+}
+function videoTranscript(ep) {
+  const lines = transcriptLines(ep.transcript);
+  if (!lines.length) return h('div', { class: 'card empty' }, h('div', { class: 'big' }, '📝'), h('p', null, h('b', null, '字幕はまだありません')));
+  return h('div', { class: 'stack' },
+    h('p', { class: 'small muted', style: 'margin:0 4px' }, `${CAPTION_KIND[ep.transcript_source] || '字幕'}・時刻を押すと YouTube のその場面が開きます`),
+    h('div', { class: 'card transcript' }, lines.map(x => x.t == null ? h('p', null, x.text)
+      : h('div', { class: 'seg-line' }, h('a', { class: 'ts', href: youtubeAt(ep, x.t) || '#', target: '_blank', rel: 'noopener noreferrer', 'aria-label': fmtTime(x.t) + 'から YouTube で開く' }, fmtTime(x.t)), h('div', null, x.text)))));
+}
+function videoMore(ep) {
+  const url = youtubeAt(ep, 0);
+  return h('div', { class: 'stack' },
+    h('div', { class: 'card stack' },
+      url ? h('a', { class: 'btn block', href: url, target: '_blank', rel: 'noopener noreferrer' }, '▶︎ YouTubeで開く') : null,
+      h('button', { class: 'btn block', onclick: () => askClaude([ep], 'この動画') }, '💬 この動画についてClaudeに質問'),
+      h('button', { class: 'btn block', onclick: () => downloadText(`${ep.published || 'undated'}_${slugify(ep.title) || ep.id}.md`, videoMarkdown(ep)) }, '⬇︎ Markdownを書き出す')),
+    h('button', { class: 'btn block danger', onclick: async () => {
+      if (!(await confirmDialog({ title: 'この動画を削除しますか？', body: `「${ep.title}」を動画の一覧から消します。ほかの端末からも消えます。Obsidian に書き出したノートは残ります。`, ok: '削除する', danger: true }))) return;
+      const ts = nowIso();
+      const row = Object.assign({}, ep, { updated_at: ts, deleted_at: ts }); delete row.k;
+      await commit([{ table: 'pod_episodes', row }]);
+      toast('削除しました'); go('#/videos');
+    } }, 'この動画を削除'));
+}
+
+/* ---------- 学習画面（エピソード） ---------- */
 function viewEpisode() {
   const ep = S.episodes.get(route.id);
   if (!ep || !alive(ep) || !ep.imported_at) return h('div', { class: 'empty' }, h('p', null, 'エピソードが見つかりません'), h('a', { class: 'btn', href: '#/list' }, '一覧へ'));
+  if (isVideo(ep)) return viewVideo(ep);
   $('#page-title').textContent = ep.show || '';
   loadEpisodeAudio(ep);
   fetchCleanLink(ep);
@@ -1682,7 +1883,7 @@ function askClaude(list, label) {
 /* ---------- あとで箱 ---------- */
 function viewInbox() {
   const list = [...S.inbox.values()].filter(alive).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-  const url = h('input', { type: 'url', placeholder: 'https://podcasts.apple.com/…', inputmode: 'url', autocomplete: 'off', 'aria-label': 'エピソードのリンク' });
+  const url = h('input', { type: 'url', placeholder: 'Podcasts か YouTube のリンク', inputmode: 'url', autocomplete: 'off', 'aria-label': 'エピソードのリンク' });
   const show = h('input', { type: 'text', placeholder: '番組名（任意）', list: 'show-list', 'aria-label': '番組名' });
   const add = async e => {
     e.preventDefault();
@@ -1690,7 +1891,7 @@ function viewInbox() {
   };
   const wrap = h('div', { class: 'stack' });
   wrap.append(h('button', { class: 'btn primary block', style: 'min-height:56px;font-size:calc(17px * var(--fs))', onclick: addInboxFromClipboard }, '📋 コピーしたリンクを追加'));
-  wrap.append(h('p', { class: 'small muted', style: 'margin:6px 4px 0' }, 'Podcastsアプリで「共有」→「リンクをコピー」してから押してください。'));
+  wrap.append(h('p', { class: 'small muted', style: 'margin:6px 4px 0' }, 'Podcastsアプリは「共有」→「リンクをコピー」、YouTube は「共有」→「コピー」してから押してください。'));
   wrap.append(h('details', { class: 'card' },
     h('summary', { class: 'small muted', style: 'cursor:pointer' }, '手で入力する'),
     h('form', { class: 'stack', style: 'margin-top:12px', onsubmit: add },
@@ -1707,8 +1908,10 @@ function viewInbox() {
       it.status === 'needs_review' && it.note ? h('div', { class: 'notice bad', style: 'margin-top:10px' }, '理由：' + it.note) : (it.note ? h('div', { class: 'small muted', style: 'margin-top:6px' }, it.note) : null),
       h('div', { class: 'row wrap', style: 'margin-top:12px' },
         it.status === 'imported' && ep && alive(ep) && ep.imported_at
-          ? h('a', { class: 'btn small primary', href: '#/episode/' + encodeURIComponent(ep.id) }, '教材を開く')
-          : h('button', { class: 'btn small primary', onclick: () => handToClaude(it) }, 'Claudeで教材を作る'),
+          ? h('a', { class: 'btn small primary', href: '#/episode/' + encodeURIComponent(ep.id) }, isYoutubeUrl(it.url) ? '要約を開く' : '教材を開く')
+          : isYoutubeUrl(it.url)
+            ? (ep && alive(ep) && isVideo(ep) ? h('button', { class: 'btn small primary', onclick: () => handToClaude(it) }, 'Claudeで要約する') : null)
+            : h('button', { class: 'btn small primary', onclick: () => handToClaude(it) }, 'Claudeで教材を作る'),
         h('span', { class: 'grow' }),
         h('button', { class: 'btn small danger', onclick: () => deleteInbox(it) }, '削除'))));
   }
@@ -1717,7 +1920,11 @@ function viewInbox() {
 /** リンクをあとで箱に入れる。文章の中にリンクが混ざっていても取り出す */
 async function addInboxUrl(text, show) {
   const m = String(text || '').match(/https?:\/\/[^\s<>"'）」]+/);
-  const u = m ? m[0].replace(/[.,、。)]+$/, '') : '';
+  let u = m ? m[0].replace(/[.,、。)]+$/, '') : '';
+  // YouTube は youtu.be・共有用の ?si= などを1つの形にそろえる（同じ動画を2回入れない）
+  const yt = youtubeId(u);
+  if (yt) u = 'https://www.youtube.com/watch?v=' + yt;
+  else if (u && isYoutubeUrl(u)) { toast('YouTube の「動画」のリンクを入れてください（再生リスト・チャンネルは未対応）'); return false; }
   if (!u || !isHttpUrl(u)) { toast('リンクが見つかりませんでした。Podcastsアプリで「リンクをコピー」してから押してください'); return false; }
   if ([...S.inbox.values()].some(i => alive(i) && i.url === u)) { toast('このリンクはもう入っています'); return false; }
   const ts = nowIso();
@@ -1752,8 +1959,9 @@ const HANDOFF_TTL = 24 * 3600 * 1000;
 /** 「Claudeで教材を作る」：指示文をコピーして Claude を開く（タップ1回） */
 function handToClaude(it) {
   const ep = it.episode_id && S.episodes.get(it.episode_id);
+  if (isYoutubeUrl(it.url) && !(ep && alive(ep) && isVideo(ep))) { toast('字幕がまだ届いていません。NAS の処理をお待ちください'); return; }
   const nas = ep ? transcriptLines(ep.transcript).map(x => x.text).join('\n') : '';
-  const text = claudeMaterialPrompt(it, nas, ep && alive(ep) ? ep : null);
+  const text = isVideo(ep) ? claudeVideoPrompt(it, ep) : claudeMaterialPrompt(it, nas, ep && alive(ep) ? ep : null);
   localStorage.setItem(HANDOFF_KEY, JSON.stringify({ inboxId: it.id, at: Date.now() }));
   // iPhone では、タップの直後に呼ばないとコピーも別アプリを開くのも止められるので、続けて呼ぶ
   copyText(text).then(ok => { if (!ok) toast('コピーできませんでした。もう一度押してください'); });
@@ -1777,9 +1985,9 @@ function handoffBanner() {
   if (!hd || (viewState.imp && viewState.imp.parsed)) return null;
   return h('div', { class: 'card stack handoff', style: 'border-color:var(--accent)' },
     h('div', { class: 'row' },
-      h('b', { class: 'grow' }, 'Claudeの教材をコピーしたら'),
+      h('b', { class: 'grow' }, 'Claudeの返事をコピーしたら'),
       h('button', { class: 'icon-btn', 'aria-label': '案内を閉じる', onclick: () => { clearHandoff(); rerender(); } }, '×')),
-    h('div', { class: 'small muted' }, 'Claudeの返事にある教材の「コピー」を押してから、ここを押してください。'),
+    h('div', { class: 'small muted' }, 'Claudeの返事にある JSON の「コピー」を押してから、ここを押してください。'),
     h('button', { class: 'btn primary block', onclick: importFromClipboard }, '📋 取り込む'));
 }
 /** クリップボードの教材を読み、確認画面を出す */
@@ -1795,9 +2003,9 @@ function checkImportText(st) {
   st.error = null;
   try {
     const j = extractJson(st.text);
-    const parsed = validateEpisode(j);
+    const parsed = j && j.schema === VIDEO_SCHEMA_ID ? validateVideo(j) : validateEpisode(j);
     if (parsed.errors.length) { st.error = parsed.errors; return; }
-    st.parsed = parsed; st.plan = planImport(parsed); st.audio = parsed.row.links.audio || '';
+    st.parsed = parsed; st.plan = planImport(parsed); st.audio = (parsed.row.links && parsed.row.links.audio) || '';
     const hd = pendingHandoff();
     st.inboxId = st.plan.inbox ? st.plan.inbox.id : (hd && S.inbox.get(hd.inboxId) ? hd.inboxId : '');
   } catch (e) {
@@ -2014,6 +2222,7 @@ function viewImport() {
         h('button', { class: 'btn primary grow', onclick: check }, '内容を確認'))));
     return wrap;
   }
+  if (st.parsed.video) return importVideoPreview(st, wrap);
   const { parsed, plan } = st;
   const r = parsed.row;
   const inboxChoices = [...S.inbox.values()].filter(i => alive(i) && (i.status !== 'imported' || i.id === st.inboxId));
@@ -2050,6 +2259,32 @@ function viewImport() {
       if (st.audio && !isHttpsUrl(st.audio)) { toast('音声URLは https で始まるものにしてください'); return; }
       if (plan.isOverwrite && !(await confirmDialog({ title: '上書きしますか？', body: `「${plan.existing.title}」を新しい内容で置き換えます。本文とクイズの記録は残ります。`, ok: '上書きする' }))) return;
       const row = await doImport(parsed, planImport(parsed), { audio: st.audio, inboxId: st.inboxId });
+      viewState.imp = null;
+      clearHandoff();
+      toast('取り込みました');
+      go('#/episode/' + encodeURIComponent(row.id));
+    } }, plan.isOverwrite ? '上書きして取り込む' : '取り込む')));
+  return wrap;
+}
+
+function importVideoPreview(st, wrap) {
+  const { parsed, plan } = st;
+  const r = parsed.row;
+  wrap.append(h('div', { class: 'card stack' },
+    h('div', { class: 'row' }, h('span', { class: 'chip accent multi' }, '🎬 ' + (r.show || '')), plan.isOverwrite ? h('span', { class: 'chip warn' }, '上書き') : h('span', { class: 'chip good' }, '新規')),
+    h('h2', null, r.title),
+    h('dl', { class: 'kv' },
+      h('dt', null, 'テーマ'), h('dd', null, r.theme || '—'),
+      h('dt', null, '要点'), h('dd', null, `${r.summary.ja.length}個`),
+      h('dt', null, '出典'), h('dd', null, `${r.sources.length}件`)),
+    r.overview ? h('div', { class: 'explain' }, r.overview) : null));
+  const notes = [...parsed.warnings];
+  if (plan.isOverwrite) notes.unshift('この動画の要約はもうあります。新しい内容で置き換えます（字幕はそのまま）。');
+  if (notes.length) wrap.append(h('div', { class: 'notice' }, h('ul', { class: 'list-plain small' }, notes.map(n => h('li', null, n)))));
+  wrap.append(h('div', { class: 'row' },
+    h('button', { class: 'btn grow', onclick: () => { st.parsed = null; st.plan = null; rerender({ top: true }); } }, 'やめる'),
+    h('button', { class: 'btn primary grow', onclick: async () => {
+      const row = await doImport(parsed, planImport(parsed), { audio: null, inboxId: st.inboxId });
       viewState.imp = null;
       clearHandoff();
       toast('取り込みました');

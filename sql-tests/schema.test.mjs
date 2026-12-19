@@ -331,3 +331,32 @@ test('広告なし版：NAS が最初から広告なし版で作った本文は�
   assert.equal(ep.transcript_source, 'clean');
   assert.ok(!(await rpc(ALICE, 'select public.pod_nas_retext_list() as r')).some(x => x.id === id));
 });
+
+test('YouTube：NAS が動画を保存すると kind=video・説明欄が入り、広告なし版の処理の対象にならない', async () => {
+  const id = 'yt-6451773155746f4a5a5745';
+  await push(ALICE, [{ table: 'pod_inbox', row: { id: 'nas-yt', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', status: 'pending', created_at: t(8), updated_at: t(8) } }]);
+  const v = nasEp({ id, kind: 'video', show: 'Some Channel', description: 'Sources: https://example.test/paper', transcript_source: 'yt_auto',
+                    links: { episode: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', audio: null } });
+  assert.equal(await nasStore(ALICE, 'nas-yt', v, TR), true);
+  let ep = (await pull(ALICE)).pod_episodes.find(x => x.id === id);
+  assert.equal(ep.kind, 'video');
+  assert.equal(ep.description, 'Sources: https://example.test/paper');
+  assert.deepEqual(ep.sources, []);
+  assert.ok(!(await rpc(ALICE, 'select public.pod_nas_retext_list() as r')).some(x => x.id === id));
+  assert.ok(!(await rpc(ALICE, 'select public.pod_nas_audio_targets() as r')).some(x => x.id === id));
+  // 要約を取り込む（アプリの送信）。説明欄はアプリからは書けないので残る
+  const src = [{ label: 'Paper', url: 'https://example.test/paper', note: '元の研究', from: 'description' }];
+  await push(ALICE, [{ table: 'pod_episodes', row: episode({ id, kind: 'video', overview: '内容', sources: src, description: 'overwritten?',
+                                                             imported_at: t(600), updated_at: new Date(Date.now() + 60000).toISOString() }) }]);
+  ep = (await pull(ALICE)).pod_episodes.find(x => x.id === id);
+  assert.equal(ep.kind, 'video');
+  assert.equal(ep.overview, '内容');
+  assert.deepEqual(ep.sources, src);
+  assert.equal(ep.description, 'Sources: https://example.test/paper');
+  assert.deepEqual(ep.transcript, TR);
+});
+
+test('YouTube：kind は podcast / video だけ。今までの回は podcast のまま', async () => {
+  assert.equal((await pull(ALICE)).pod_episodes.find(x => x.id === 'test-show-2026-11-30-favors').kind, 'podcast');
+  await assert.rejects(push(ALICE, [{ table: 'pod_episodes', row: episode({ id: 'bad-kind', kind: 'movie' }) }]), /check constraint/);
+});

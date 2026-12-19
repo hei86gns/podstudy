@@ -37,6 +37,8 @@ DEFAULT_CONFIG = {
     'email': '',
     'transcripts_dir': os.path.join(VAULT, '文字起こし'),
     'materials_dir': os.path.join(VAULT, '教材'),
+    # 2026-12-19 追加：YouTube の動画（1本1ノート：内容・要点・出典・字幕）
+    'videos_dir': os.path.expanduser('~/Documents/Obsidian Vault/05_YouTube'),
 }
 BAD_CHARS = {'/': '／', '\\': '＼', ':': '：', '*': '＊', '?': '？', '"': '＂', '<': '＜', '>': '＞', '|': '｜',
              # Obsidian のリンク（[[...]]）が壊れる記号も置き換える
@@ -76,7 +78,7 @@ def write_json(path, obj):
 def load_config():
     cfg = dict(DEFAULT_CONFIG)
     cfg.update({k: v for k, v in read_json(CONFIG_PATH, {}).items() if v})
-    for k in ('transcripts_dir', 'materials_dir'):
+    for k in ('transcripts_dir', 'materials_dir', 'videos_dir'):
         cfg[k] = os.path.expanduser(cfg[k])
     return cfg
 
@@ -251,6 +253,10 @@ def plan_files(data, cfg):
             continue
         base = base_name(ep)
         has_text = bool(transcript_lines(ep.get('transcript')))
+        if ep.get('kind') == 'video':
+            if has_text or ep.get('imported_at'):
+                out.append((ep['id'], '動画', os.path.join(cfg['videos_dir'], base + '.md'), video_md(ep)))
+            continue
         source_note = base if has_text else ''
         if has_text:
             out.append((ep['id'], '文字起こし', os.path.join(cfg['transcripts_dir'], base + '.md'), transcript_md(ep)))
@@ -263,6 +269,44 @@ def plan_files(data, cfg):
         if ep.get('comprehension'):
             out.append((ep['id'], '小テスト', os.path.join(cfg['materials_dir'], base + '_小テスト.md'), quiz_md(ep, source_note)))
     return out
+
+
+CAPTION_KIND = {'yt_captions': '字幕（投稿者）', 'yt_auto': '自動字幕', 'whisper': 'NAS の文字起こし'}
+
+
+def video_md(ep):
+    """YouTube の動画：1本1ノート。要約を取り込む前は字幕だけ（取り込んだら同じファイルに内容・要点・出典が入る）"""
+    url = (ep.get('links') or {}).get('episode') or ''
+    imported = bool(ep.get('imported_at'))
+    fm = front_matter([
+        ('type', '動画'), ('channel', ep.get('show') or ''), ('title', ep.get('title') or ''), ('date', ep.get('published') or ''),
+        ('duration', f"{ep['duration_min']}分" if ep.get('duration_min') else ''), ('source', url),
+        ('theme', ep.get('theme') or ''), ('captions', CAPTION_KIND.get(ep.get('transcript_source'), '')),
+        ('status', '要約済み' if imported else '要約待ち'), ('tags', ['YouTube']), ('podstudy_id', ep['id']),
+    ])
+    L = fm + ['', f"# {ep.get('title') or ep['id']}", '']
+    if imported:
+        L += ['## 内容', '', ep.get('overview') or '（なし）', '']
+        L += ['## 要点', ''] + ([f'- {x}' for x in (ep.get('summary') or {}).get('ja') or []] or ['（なし）']) + ['']
+        L += ['## 出典', '']
+        for x in ep.get('sources') or []:
+            if not isinstance(x, dict) or not x.get('label'):
+                continue
+            where = '説明欄' if x.get('from') == 'description' else '動画内'
+            head = f"[{x['label']}]({x['url']})" if x.get('url') else x['label']
+            L.append(f'- {head}（{where}）' + (f"：{x['note']}" if x.get('note') else ''))
+        if not any(isinstance(x, dict) and x.get('label') for x in ep.get('sources') or []):
+            L.append('（動画の中・説明欄に出典はありませんでした）')
+        L.append('')
+    else:
+        L += ['> [!note] 要約待ち', '> podstudy の「動画」タブで「Claudeで要約する」を押すと、ここに内容・要点・出典が入ります。', '']
+    L += ['## 字幕', '']
+    for x in transcript_lines(ep.get('transcript')):
+        if x['t'] is not None and url:
+            L += [f"**[{hms(x['t'])}]({url}&t={int(x['t'])}s)** {x['text']}", '']
+        else:
+            L += [f"**[{hms(x['t'])}]** {x['text']}" if x['t'] is not None else x['text'], '']
+    return '\n'.join(L)
 
 
 # ---------- Vault 側で足されたタグを残す ----------

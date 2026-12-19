@@ -6,6 +6,7 @@
 - ログインすると Supabase と同期する（tangocho と同じアカウント。データは本人だけが読み書きできる）
 - 教材は、Claude に作ってもらった JSON（`podstudy.episode.v1`）を取り込む
 - 本文（書き起こし）は個人学習用。このリポジトリには教材・本文を入れない
+- YouTube の動画（v1.9〜）：あとで箱にリンクを貼ると NAS が字幕を取り、「Claudeで要約する」で内容・要点・出典をまとめて「動画」タブと Obsidian（`05_YouTube`）に残す。再生はしない（設計：`docs/YouTube対応の設計.md`）
 
 ## ファイル
 
@@ -55,3 +56,8 @@ npm run serve     # http://localhost:4321/ で確認（同期先は本物の Sup
 
 - `inbox_id`：あとで箱の項目と結びつける（「Claudeに渡す」の指示文に自動で入る）
 - `file_slug`：Markdown のファイル名（`2026-11-30_corner-piece_a-favor.md` の後半部分）
+
+## 動画の要約 JSON（`podstudy.video.v1`）
+
+`id`（`yt-` ＋ 動画IDの16進）・`inbox_id`・`theme`・`overview`（内容）・`points`（要点）・`sources`（出典 `[{label, url, note, from}]`）。
+字幕・説明欄は NAS が入れ、アプリからは送らない。取り込めるのは NAS が字幕を入れた動画だけ。

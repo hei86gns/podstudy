@@ -14,6 +14,11 @@
   * 広告なし版があれば、それで文字起こしする（以前の本文も1回ずつ作り直す）
   * 広告なし版のリンク（数時間で切れる）を取り直して Supabase に入れる。アプリはそれで再生する
 
+2026-12-19 追加：YouTube の動画（英語学習ではなく、中身を知るため）
+  * yt-dlp で動画の情報・説明欄・字幕を取る（人が付けた字幕 → なければ自動字幕）
+  * 字幕がない英語の動画だけ、音声を取って文字にする（90分まで）。終わったら音声は消す
+  * yt-dlp は YouTube の変更ですぐ古くなるので、/data/bin に置いて1日1回更新する
+
 * ログインは本人の podstudy アカウント（メール＋パスワード）。管理者の鍵は使わない。
   RLS により、本人のデータしか読めず・書けない。
 * 外部ライブラリは使わない（Python 標準ライブラリだけ）。
@@ -47,6 +52,8 @@ MAX_ATTEMPTS = int(os.environ.get('MAX_ATTEMPTS', '3'))
 LIMIT_SEC = int(os.environ.get('LIMIT_SECONDS', '0'))       # テスト用：先頭だけ文字にする（0 = 全部）
 RUN_ONCE = os.environ.get('RUN_ONCE', '') == '1'            # テスト用：1回だけ処理して終わる
 LOOKUP_URL = os.environ.get('LOOKUP_URL', 'https://itunes.apple.com/lookup')
+YTDLP_BUILTIN = os.environ.get('YTDLP', '/usr/local/bin/yt-dlp')   # イメージに同梱した版
+VIDEO_MAX_MIN = int(os.environ.get('VIDEO_MAX_MINUTES', '90'))    # 字幕なし動画を文字にする上限
 UA = 'podstudy-nas/1.0'
 HTTP_TIMEOUT = 60
 
@@ -283,6 +290,221 @@ def search_feed(feed_url, title):
     return None
 
 
+# ---------- YouTube ----------
+YT_ID_RE = re.compile(r'^[A-Za-z0-9_-]{11}$')
+
+
+def youtube_id(url):
+    """YouTube の動画のリンク → 動画ID（11文字）。動画のリンクでなければ None"""
+    try:
+        u = urllib.parse.urlparse((url or '').strip())
+    except ValueError:
+        return None
+    host = (u.hostname or '').lower()
+    if host.startswith('www.') or host.startswith('m.'):
+        host = host.split('.', 1)[1]
+    vid = None
+    if host == 'youtu.be':
+        vid = u.path.strip('/').split('/')[0]
+    elif host in ('youtube.com', 'music.youtube.com', 'youtube-nocookie.com'):
+        if u.path == '/watch':
+            vid = _q(url, 'v')
+        else:
+            m = re.match(r'^/(?:shorts|live|embed|v)/([^/?#]+)', u.path)
+            vid = m.group(1) if m else None
+    return vid if vid and YT_ID_RE.match(vid) else None
+
+
+def is_youtube(url):
+    try:
+        host = (urllib.parse.urlparse((url or '').strip()).hostname or '').lower()
+    except ValueError:
+        return False
+    return host == 'youtu.be' or host.endswith('youtube.com') or host.endswith('youtube-nocookie.com')
+
+
+def video_episode_id(vid):
+    """動画ID は大文字・小文字・記号を含むので、ID の規則（英小文字・数字・ハイフン）に合うよう16進にする"""
+    return 'yt-' + vid.encode().hex()
+
+
+def ytdlp():
+    """更新できる場所（/data/bin）の yt-dlp。1日1回、新しい版にする"""
+    d = os.path.join(DATA, 'bin')
+    p = os.path.join(d, 'yt-dlp')
+    if not os.path.exists(p):
+        if not os.path.exists(YTDLP_BUILTIN):
+            return YTDLP_BUILTIN
+        os.makedirs(d, exist_ok=True)
+        shutil.copy2(YTDLP_BUILTIN, p)
+        os.chmod(p, 0o755)
+    stamp = p + '.checked'
+    if not os.path.exists(stamp) or time.time() - os.path.getmtime(stamp) > 86400:
+        try:
+            r = subprocess.run([p, '-U'], capture_output=True, text=True, timeout=300)
+            log('yt-dlp の更新確認:', (r.stdout.strip().splitlines() or ['?'])[-1][:120])
+        except (OSError, subprocess.SubprocessError) as e:
+            log('yt-dlp を更新できませんでした:', e)
+        with open(stamp, 'w') as f:
+            f.write(datetime.now().isoformat())
+    return p
+
+
+# 直らない失敗（やり直しても同じ）→ すぐ要確認にして、理由を日本語で見せる
+YT_PERMANENT = [
+    (r'Private video', '非公開の動画です'),
+    (r'confirm your age|age-restricted|inappropriate for some users', '年齢制限のある動画です（ログインが必要なので取れません）'),
+    (r'members-only|Join this channel', 'メンバー限定の動画です'),
+    (r'Video unavailable|has been removed|no longer available|does not exist', '動画が見つかりません（削除・非公開の可能性）'),
+    (r'live event will begin|Premieres in|is_upcoming', 'まだ公開前の動画です'),
+]
+
+
+def run_ytdlp(args, timeout=900):
+    cmd = [ytdlp(), '--no-playlist', '--no-warnings', '--no-progress'] + args
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('YouTube からの取得に時間がかかりすぎました')
+    if p.returncode != 0:
+        err = p.stderr.strip()
+        for pat, msg in YT_PERMANENT:
+            if re.search(pat, err, re.I):
+                raise Permanent(msg)
+        raise RuntimeError('YouTube から取れませんでした（続く場合は NAS の更新が必要かもしれません）: ' + err[-200:])
+    return p.stdout
+
+
+def pick_caption(info):
+    """使う字幕を選ぶ → (種類, 言語) 。人が付けた字幕を優先し、なければ自動字幕（元の言語）。なければ (None, None)"""
+    lang = (info.get('language') or '').split('-')[0] or None
+    subs = {k: v for k, v in (info.get('subtitles') or {}).items() if k != 'live_chat' and v}
+    auto = {k: v for k, v in (info.get('automatic_captions') or {}).items() if v}
+
+    def best(keys, prefs):
+        for pre in prefs:
+            for k in sorted(keys):
+                if k == pre or k.split('-')[0] == pre:
+                    return k
+        return None
+
+    prefs = [x for x in (lang, 'en', 'ja') if x]
+    k = best(subs, prefs) or (sorted(subs)[0] if subs and not lang else None)
+    if k:
+        return 'yt_captions', k
+    # 自動字幕は元の言語のもの（-orig）だけ使う。ほかは機械翻訳なので使わない
+    orig = [x for x in auto if x.endswith('-orig')]
+    if orig:
+        return 'yt_auto', (best(orig, [f'{lang}-orig'] if lang else []) or sorted(orig)[0])
+    if lang and lang in auto:
+        return 'yt_auto', lang
+    return None, None
+
+
+CJK = re.compile(r'[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]')
+SENT_END = re.compile(r'[.?!。？！」]["\'”’)]?$')
+
+
+def json3_lines(data, block_sec=20.0):
+    """YouTube の字幕（json3）→ [{t, text}]。細切れの字幕を、文の終わりか20秒ごとにまとめる"""
+    pieces = []
+    for ev in data.get('events') or []:
+        segs = ev.get('segs')
+        if not segs:
+            continue
+        text = ''.join(s.get('utf8', '') for s in segs).replace('\n', ' ')
+        text = re.sub(r'\s+', ' ', text).strip()
+        if not text or re.fullmatch(r'\[[^\]]*\]|\([^)]*\)', text):   # [Music] などは除く
+            continue
+        pieces.append((ev.get('tStartMs', 0) / 1000, text))
+    out, cur, t0 = [], '', 0.0
+    for t, text in pieces:
+        if not cur:
+            cur, t0 = text, t
+        else:
+            cur += ('' if CJK.search(cur[-1:]) or CJK.search(text[:1]) else ' ') + text
+        if SENT_END.search(cur) or t - t0 >= block_sec:
+            out.append({'t': round(t0, 1), 'text': cur})
+            cur = ''
+    if cur:
+        out.append({'t': round(t0, 1), 'text': cur})
+    return out
+
+
+def video_info(url, work):
+    """動画の情報（タイトル・チャンネル・公開日・長さ・説明欄・字幕の一覧）。work にためて2回目は取りに行かない"""
+    path = os.path.join(work, 'info.json')
+    info = read_json(path, None)
+    if info is None:
+        info = json.loads(run_ytdlp(['--dump-single-json', '--skip-download', url]) or 'null') or {}
+        keep = {k: info.get(k) for k in ('id', 'title', 'channel', 'uploader', 'upload_date', 'duration', 'description',
+                                         'language', 'live_status', 'is_live', 'webpage_url', 'subtitles', 'automatic_captions')}
+        for k in ('subtitles', 'automatic_captions'):   # URL は数時間で切れるので、言語の一覧だけ残す
+            keep[k] = {lang: [1] for lang, v in (keep[k] or {}).items() if v}
+        write_json(path, keep)
+        info = keep
+    if info.get('is_live') or info.get('live_status') in ('is_live', 'is_upcoming', 'post_live'):
+        raise Permanent('ライブ配信中・公開前の動画です（終わってから入れ直してください）')
+    return info
+
+
+def fetch_caption(url, kind, lang, work):
+    base = os.path.join(work, 'caption')
+    flag = '--write-subs' if kind == 'yt_captions' else '--write-auto-subs'
+    run_ytdlp(['--skip-download', flag, '--sub-langs', lang, '--sub-format', 'json3', '-o', base, url])
+    path = base + '.' + lang + '.json3'
+    data = read_json(path, None)
+    if data is None:
+        raise RuntimeError('字幕のファイルを読めませんでした')
+    return json3_lines(data)
+
+
+def process_video(sb, item, vid):
+    iid = item['id']
+    url = 'https://www.youtube.com/watch?v=' + vid
+    work = os.path.join(DATA, 'work', re.sub(r'[^A-Za-z0-9_-]', '_', iid))
+    os.makedirs(work, exist_ok=True)
+    info = video_info(url, work)
+    eid = video_episode_id(vid)
+    title = info.get('title') or vid
+    log(f'[{iid}] YouTube / {info.get("channel") or info.get("uploader")} / {title}')
+    kind, lang = pick_caption(info)
+    lines, total = [], info.get('duration') or 0
+    if kind:
+        sb.rpc('pod_nas_note', {'p_inbox_id': iid, 'p_status': 'pending', 'p_note': '字幕を取得中'})
+        lines = fetch_caption(url, kind, lang, work)
+    if not lines:
+        lang0 = (info.get('language') or 'en').split('-')[0]
+        if lang0 != 'en':
+            raise Permanent('字幕がなく、英語以外の動画なので文字にできません')
+        if total and total > VIDEO_MAX_MIN * 60:
+            raise Permanent(f'字幕がなく、{VIDEO_MAX_MIN}分を超える動画なので文字にしません（{round(total / 60)}分）')
+        kind = 'whisper'
+        audio = os.path.join(work, 'audio.media')
+        if not os.path.exists(audio):
+            sb.rpc('pod_nas_note', {'p_inbox_id': iid, 'p_status': 'pending', 'p_note': '字幕がないので音声を取得中'})
+            run_ytdlp(['-f', 'bestaudio/best', '-o', audio + '.part.%(ext)s', url], timeout=3600)
+            got = [f for f in os.listdir(work) if f.startswith('audio.media.part.')]
+            if not got:
+                raise RuntimeError('音声を取れませんでした')
+            os.replace(os.path.join(work, got[0]), audio)
+        progress = lambda i, n: sb.rpc('pod_nas_note', {'p_inbox_id': iid, 'p_status': 'pending', 'p_note': f'文字起こし中 {int(i * 100 / n)}%'})
+        lines, total = transcribe_audio(iid, work, None, 'original', audio, progress)
+        if not lines:
+            raise Permanent('字幕がなく、音声から文字を起こせませんでした')
+    up = info.get('upload_date') or ''
+    published = f'{up[:4]}-{up[4:6]}-{up[6:8]}' if re.fullmatch(r'\d{8}', up) else None
+    show = info.get('channel') or info.get('uploader') or 'YouTube'
+    episode = {'id': eid, 'kind': 'video', 'show': show, 'title': title, 'published': published,
+               'duration_min': max(1, round(total / 60)) if total else None, 'transcript_source': kind,
+               'description': (info.get('description') or '')[:8000] or None,
+               'links': {'episode': url, 'audio': None}}
+    stored = sb.rpc('pod_nas_store', {'p_inbox_id': iid, 'p_episode': episode, 'p_transcript': lines})
+    write_transcript_text({'id': eid, 'show': show, 'title': title, 'published': published}, lines)
+    shutil.rmtree(work, ignore_errors=True)   # 音声もここで消える
+    log(f'[{iid}] 保存しました（{len(lines)}行・{kind}）' if stored else f'[{iid}] あとで箱から消されていたので保存しませんでした')
+
+
 # ---------- 音声と文字起こし ----------
 def run(cmd, **kw):
     p = subprocess.run(cmd, capture_output=True, text=True, **kw)
@@ -387,6 +609,11 @@ def transcribe_audio(label, work, audio_url, source, mp3, progress):
 # ---------- 1件の処理 ----------
 def process(sb, item):
     iid = item['id']
+    if is_youtube(item['url']):
+        vid = youtube_id(item['url'])
+        if not vid:
+            raise Permanent('YouTube の「動画」のリンクではありません（再生リスト・チャンネルのリンクは未対応）')
+        return process_video(sb, item, vid)
     work = os.path.join(DATA, 'work', re.sub(r'[^A-Za-z0-9_-]', '_', iid))
     os.makedirs(work, exist_ok=True)
     meta = read_json(os.path.join(work, 'meta.json'), None)
@@ -484,7 +711,7 @@ def cycle(sb, attempts):
             log(f'[{iid}] 要確認: {e}')
             sb.rpc('pod_nas_note', {'p_inbox_id': iid, 'p_status': 'needs_review', 'p_note': str(e)})
             attempts.pop(iid, None)
-        except (urllib.error.URLError, RuntimeError, OSError, ValueError, ET.ParseError) as e:
+        except (urllib.error.URLError, RuntimeError, OSError, ValueError, ET.ParseError, subprocess.SubprocessError) as e:
             attempts[iid] = attempts.get(iid, 0) + 1
             log(f'[{iid}] 失敗 {attempts[iid]}/{MAX_ATTEMPTS}: {e}')
             if attempts[iid] >= MAX_ATTEMPTS:

@@ -104,6 +104,18 @@ create table if not exists public.pod_inbox (
 --   'clean' = 広告なし版の音声 / 'original' = 配信どおりの音声（広告が入ることがある）/ null = 未確認
 alter table public.pod_episodes add column if not exists transcript_source text;
 
+-- 2026-12-19 追加：YouTube の動画（英語学習ではなく、中身を知るため）
+--   kind        'podcast'（今まで）/ 'video'（YouTube）
+--   description 動画の説明欄。NAS が入れる（アプリの送信では上書きしない）。出典探しの材料
+--   overview    内容（数行の日本語）。要点は summary.ja を使う
+--   sources     出典・参照先 [{"label","url","note","from"}]。from = 'video'（動画で言及）/ 'description'（説明欄）
+alter table public.pod_episodes add column if not exists kind text not null default 'podcast';
+alter table public.pod_episodes add column if not exists description text;
+alter table public.pod_episodes add column if not exists overview text;
+alter table public.pod_episodes add column if not exists sources jsonb not null default '[]'::jsonb;
+alter table public.pod_episodes drop constraint if exists pod_episodes_kind_check;
+alter table public.pod_episodes add constraint pod_episodes_kind_check check (kind in ('podcast', 'video'));
+
 -- 2026-12-17 追加：広告なし版の音声のリンク（BBC など）。リンクは数時間で切れるので、NAS が取り直して入れる。
 -- アプリは本文を広告なし版から作った回だけ、このリンクで再生する（本文の時刻と音声がぴったり合う）
 create table if not exists public.pod_audio_links (
@@ -196,19 +208,21 @@ begin
 
     when 'pod_episodes' then
       insert into pod_episodes as t
-        (user_id, id, show, title, published, listened, duration_min, theme, file_slug,
-         links, summary, comprehension, discussion, imported_at, updated_at, deleted_at)
+        (user_id, id, kind, show, title, published, listened, duration_min, theme, file_slug,
+         links, summary, comprehension, discussion, overview, sources, imported_at, updated_at, deleted_at)
       values
-        (uid, r->>'id', r->>'show', r->>'title', (r->>'published')::date, (r->>'listened')::date,
+        (uid, r->>'id', coalesce(r->>'kind', 'podcast'), r->>'show', r->>'title', (r->>'published')::date, (r->>'listened')::date,
          (r->>'duration_min')::integer, r->>'theme', r->>'file_slug',
          coalesce(r->'links', '{}'::jsonb), coalesce(r->'summary', '{"en":[],"ja":[]}'::jsonb),
          coalesce(r->'comprehension', '[]'::jsonb), coalesce(r->'discussion', '[]'::jsonb),
+         r->>'overview', coalesce(r->'sources', '[]'::jsonb),
          (r->>'imported_at')::timestamptz, (r->>'updated_at')::timestamptz, (r->>'deleted_at')::timestamptz)
       on conflict (user_id, id) do update set
         show = excluded.show, title = excluded.title, published = excluded.published,
         listened = excluded.listened, duration_min = excluded.duration_min, theme = excluded.theme,
         file_slug = excluded.file_slug, links = excluded.links, summary = excluded.summary,
         comprehension = excluded.comprehension, discussion = excluded.discussion,
+        kind = excluded.kind, overview = excluded.overview, sources = excluded.sources,
         imported_at = excluded.imported_at, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
       where t.updated_at < excluded.updated_at;
 
@@ -370,6 +384,7 @@ end $$;
 --   * エピソードの行がなければ、本文だけの行を作る（imported_at = null → アプリの一覧には出ない）
 --   * すでにあれば（教材を先に取り込んだ回など）、本文だけを入れる。要約や語彙には触らない。
 --     音声のURLがない回には、NAS が見つけた音声のURLも入れる（再生できるように）
+--   * 2026-12-19：YouTube の動画は kind = 'video'、説明欄（description）も入れる
 --   * 未処理のあとで箱は「文字起こし済み」にする。取り込み済みのものはメモを消すだけ
 create or replace function public.pod_nas_store(p_inbox_id text, p_episode jsonb, p_transcript jsonb)
 returns boolean
@@ -395,14 +410,15 @@ begin
     p_episode->>'id');
 
   insert into pod_episodes as t
-    (user_id, id, show, title, published, duration_min, links, transcript, transcript_updated_at, transcript_source, imported_at, updated_at)
+    (user_id, id, kind, show, title, published, duration_min, links, description, transcript, transcript_updated_at, transcript_source, imported_at, updated_at)
   values
-    (uid, ep_id, p_episode->>'show', p_episode->>'title', (p_episode->>'published')::date,
-     (p_episode->>'duration_min')::integer, coalesce(p_episode->'links', '{}'::jsonb),
+    (uid, ep_id, coalesce(p_episode->>'kind', 'podcast'), p_episode->>'show', p_episode->>'title', (p_episode->>'published')::date,
+     (p_episode->>'duration_min')::integer, coalesce(p_episode->'links', '{}'::jsonb), p_episode->>'description',
      p_transcript, now(), p_episode->>'transcript_source', null, now())
   on conflict (user_id, id) do update set
     transcript = excluded.transcript, transcript_updated_at = excluded.transcript_updated_at,
     transcript_source = excluded.transcript_source,
+    description = coalesce(excluded.description, t.description),
     links = case when coalesce(t.links->>'audio', '') = '' and coalesce(excluded.links->>'audio', '') <> ''
                  then t.links || jsonb_build_object('audio', excluded.links->'audio') else t.links end,
     updated_at = case when coalesce(t.links->>'audio', '') = '' and coalesce(excluded.links->>'audio', '') <> ''

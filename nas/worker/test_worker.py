@@ -60,3 +60,49 @@ class T(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class YouTube(unittest.TestCase):
+    def test_youtube_id(self):
+        v = 'dQw4w9WgXcQ'
+        for u in [f'https://www.youtube.com/watch?v={v}', f'https://youtube.com/watch?v={v}&t=42s&list=PL1',
+                  f'https://m.youtube.com/watch?v={v}', f'https://youtu.be/{v}?si=abc', f'https://www.youtube.com/shorts/{v}',
+                  f'https://www.youtube.com/live/{v}?feature=share', f'https://music.youtube.com/watch?v={v}']:
+            self.assertEqual(w.youtube_id(u), v, u)
+        for u in ['https://www.youtube.com/playlist?list=PL1', 'https://www.youtube.com/@channel', 'https://youtu.be/',
+                  'https://www.youtube.com/watch?v=short', 'https://example.com/watch?v=' + v, None]:
+            self.assertIsNone(w.youtube_id(u), u)
+        self.assertTrue(w.is_youtube('https://www.youtube.com/playlist?list=PL1'))
+        self.assertTrue(w.is_youtube('https://youtu.be/x'))
+        self.assertFalse(w.is_youtube('https://podcasts.apple.com/jp/podcast/x/id1?i=2'))
+        self.assertFalse(w.is_youtube('https://notyoutube.com.evil.test/watch?v=' + v))
+
+    def test_video_episode_id_follows_schema_rule_and_keeps_case(self):
+        import re
+        a, b = w.video_episode_id('dQw4w9WgXcQ'), w.video_episode_id('dqw4w9wgxcq')
+        self.assertRegex(a, ID_RE)
+        self.assertNotEqual(a, b)                       # 大文字・小文字が違えば別の動画
+        self.assertRegex(w.video_episode_id('-_aZ09-_aZ0'), ID_RE)
+
+    def test_pick_caption(self):
+        P = w.pick_caption
+        self.assertEqual(P({'language': 'en', 'subtitles': {'en-GB': [1], 'live_chat': [1]}, 'automatic_captions': {'en-orig': [1]}}), ('yt_captions', 'en-GB'))
+        self.assertEqual(P({'language': 'en', 'subtitles': {}, 'automatic_captions': {'fr': [1], 'en-orig': [1], 'en': [1]}}), ('yt_auto', 'en-orig'))
+        self.assertEqual(P({'language': 'ja', 'subtitles': {'en': [1], 'ja': [1]}}), ('yt_captions', 'ja'))
+        self.assertEqual(P({'language': 'ja', 'subtitles': {}, 'automatic_captions': {'ja-orig': [1], 'en': [1]}}), ('yt_auto', 'ja-orig'))
+        self.assertEqual(P({'language': None, 'subtitles': {}, 'automatic_captions': {'de-orig': [1], 'en': [1]}}), ('yt_auto', 'de-orig'))
+        self.assertEqual(P({'language': 'en', 'subtitles': {}, 'automatic_captions': {'en': [1]}}), ('yt_auto', 'en'))
+        self.assertEqual(P({'language': 'en', 'subtitles': {'live_chat': [1]}, 'automatic_captions': {'fr': [1]}}), (None, None))  # 翻訳は使わない
+        self.assertEqual(P({}), (None, None))
+
+    def test_json3_lines(self):
+        ev = lambda ms, *t, **k: dict({'tStartMs': ms, 'segs': [{'utf8': x} for x in t]}, **k)
+        data = {'events': [{'tStartMs': 0, 'dDurationMs': 1}, ev(0, '[Music]'), ev(1000, 'Hello ', 'there.'),
+                           ev(2500, 'This is'), ev(3000, '\n'), ev(3200, 'a test.'), ev(5000, 'no'), ev(15000, 'punctuation'),
+                           ev(26000, 'here'), ev(30000, 'last bit')]}
+        self.assertEqual(w.json3_lines(data), [
+            {'t': 1.0, 'text': 'Hello there.'}, {'t': 2.5, 'text': 'This is a test.'},
+            {'t': 5.0, 'text': 'no punctuation here'}, {'t': 30.0, 'text': 'last bit'}])
+        ja = {'events': [ev(0, 'こんにちは'), ev(1000, '今日は'), ev(2000, '晴れです。')]}
+        self.assertEqual(w.json3_lines(ja), [{'t': 0.0, 'text': 'こんにちは今日は晴れです。'}])
+        self.assertEqual(w.json3_lines({}), [])

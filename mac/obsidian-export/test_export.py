@@ -26,7 +26,8 @@ VOCAB = [
 class ExportTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.cfg = {'transcripts_dir': os.path.join(self.tmp.name, '文字起こし'), 'materials_dir': os.path.join(self.tmp.name, '教材')}
+        self.cfg = {'transcripts_dir': os.path.join(self.tmp.name, '文字起こし'), 'materials_dir': os.path.join(self.tmp.name, '教材'),
+                    'videos_dir': os.path.join(self.tmp.name, '05_YouTube')}
         export.LOG_PATH = os.path.join(self.tmp.name, 'log.txt')
 
     def tearDown(self):
@@ -185,6 +186,32 @@ class ExportTest(unittest.TestCase):
         cfg = export.load_config()
         self.assertEqual(cfg['transcripts_dir'], os.path.expanduser('~/elsewhere/t'))
         self.assertTrue(cfg['materials_dir'].endswith('04_ポッドキャスト/教材'))
+        self.assertTrue(cfg['videos_dir'].endswith('Obsidian Vault/05_YouTube'))
+
+    def test_video_note(self):
+        v = {'id': 'yt-6451773155746f4a5a5745', 'kind': 'video', 'show': 'Science: Channel', 'title': 'Why microplastics matter?',
+             'published': '2026-12-01', 'duration_min': 12, 'transcript_source': 'yt_auto',
+             'links': {'episode': 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'audio': None},
+             'transcript': [{'t': 75, 'text': 'the paper was published'}], 'imported_at': None, 'deleted_at': None}
+        # 要約前：字幕だけのノートが 05_YouTube に1つ（教材・文字起こしのフォルダには出さない）
+        files = self.plan([v])
+        self.assertEqual([(k, os.path.relpath(p, self.tmp.name)) for _, k, p, _ in files],
+                         [('動画', '05_YouTube/2026-12-01_Science： Channel_Why microplastics matter？.md')])
+        text = files[0][3]
+        self.assertIn('status: "要約待ち"', text)
+        self.assertIn('captions: "自動字幕"', text)
+        self.assertIn('**[00:01:15](https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=75s)** the paper was published', text)
+        self.assertNotIn('## 要点', text)
+        # 要約を取り込んだ後：同じファイルに内容・要点・出典
+        v2 = dict(v, imported_at='2026-12-19T00:00:00Z', theme='健康', overview='研究の紹介。', summary={'en': [], 'ja': ['脳に蓄積']},
+                  sources=[{'label': 'Nature Medicine', 'url': 'https://example.test/p', 'note': '根拠', 'from': 'description'},
+                           {'label': 'WHO', 'url': None, 'note': None, 'from': 'video'}])
+        files2 = self.plan([v2])
+        self.assertEqual(files2[0][2], files[0][2])
+        text = files2[0][3]
+        for want in ('status: "要約済み"', '## 内容\n\n研究の紹介。', '- 脳に蓄積', '- [Nature Medicine](https://example.test/p)（説明欄）：根拠', '- WHO（動画内）', '## 字幕'):
+            self.assertIn(want, text)
+        self.assertEqual(self.plan([dict(v, transcript=None)]), [])   # 字幕も要約もない動画は書かない
 
 
 if __name__ == '__main__':

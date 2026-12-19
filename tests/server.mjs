@@ -47,12 +47,12 @@ function push(userId, changes) {
     if (!keyFn) throw new Error('unknown table');
     const row = Object.assign({}, ch.row);
     delete row.user_id;
-    if (ch.table === 'pod_episodes') { delete row.transcript; delete row.transcript_updated_at; delete row.transcript_source; } // 本文は書かない
+    if (ch.table === 'pod_episodes') { delete row.transcript; delete row.transcript_updated_at; delete row.transcript_source; delete row.description; } // 本文・説明欄は書かない
     const k = userId + '|' + keyFn(row);
     const cur = db[ch.table].get(k);
     if (cur && !(Date.parse(cur.updated_at) < Date.parse(row.updated_at))) { n++; continue; } // 古い変更は無視
     const next = Object.assign({}, cur || {}, row, { user_id: userId, synced_at: serverNow() });
-    if (ch.table === 'pod_episodes' && cur) { next.transcript = cur.transcript ?? null; next.transcript_updated_at = cur.transcript_updated_at ?? null; next.transcript_source = cur.transcript_source ?? null; }
+    if (ch.table === 'pod_episodes' && cur) { next.transcript = cur.transcript ?? null; next.transcript_updated_at = cur.transcript_updated_at ?? null; next.transcript_source = cur.transcript_source ?? null; next.description = cur.description ?? null; }
     db[ch.table].set(k, next);
     n++;
   }
@@ -134,8 +134,8 @@ async function handleSb(req, res, url) {
       const ib = db.pod_inbox.get(userId + '|' + body.p_inbox_id);
       if (!ib || ib.deleted_at) return send(res, 200, false);
       const k = userId + '|' + ep.id, now = serverNow(), cur = db.pod_episodes.get(k);
-      if (cur) Object.assign(cur, { transcript: tr, transcript_updated_at: now, synced_at: now });
-      else db.pod_episodes.set(k, { user_id: userId, id: ep.id, show: ep.show ?? null, title: ep.title ?? null, published: ep.published ?? null, listened: null,
+      if (cur) Object.assign(cur, { transcript: tr, transcript_updated_at: now, transcript_source: ep.transcript_source ?? null, description: ep.description ?? cur.description ?? null, synced_at: now });
+      else db.pod_episodes.set(k, { user_id: userId, id: ep.id, kind: ep.kind || 'podcast', description: ep.description ?? null, transcript_source: ep.transcript_source ?? null, overview: null, sources: [], show: ep.show ?? null, title: ep.title ?? null, published: ep.published ?? null, listened: null,
         duration_min: ep.duration_min ?? null, theme: null, file_slug: null, links: ep.links || {}, summary: { en: [], ja: [] }, comprehension: [], discussion: [],
         transcript: tr, transcript_updated_at: now, imported_at: null, updated_at: now, synced_at: now, deleted_at: null });
       if (!['pending', 'needs_review'].includes(ib.status)) return send(res, 200, false);

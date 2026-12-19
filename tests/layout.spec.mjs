@@ -21,3 +21,15 @@ test('スマホ幅：長いテーマや番組名でもエピソード画面が�
   expect(box.x + box.width).toBeLessThanOrEqual(390);
   expect(box.height).toBeGreaterThan(30); // 1行に収まらず折り返している
 });
+
+test('スマホ幅（375px）：下のタブ6つがすべて画面内に収まる', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await setup(page);
+  const tabs = page.locator('.tabbar a');
+  await expect(tabs).toHaveCount(6);
+  for (const name of ['一覧', 'あとで箱', '動画', '検索・質問', 'クイズ', '取り込み']) {
+    const box = await page.locator('.tabbar a', { hasText: name }).boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(375.5);
+  }
+});
